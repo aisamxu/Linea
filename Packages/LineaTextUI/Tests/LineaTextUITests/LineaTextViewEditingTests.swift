@@ -235,6 +235,45 @@ struct LineaTextViewEditingTests {
         #expect(view.engine.selections == [.caret(at: 16)])
     }
 
+    @Test func selectLineAppliesToEveryCursor() {
+        let view = makeView(
+            "alpha\nbeta\ngamma",
+            selections: [.caret(at: 1), .caret(at: 8)]
+        )
+
+        view.selectLine(nil)
+
+        // 两个光标分别选中各自所在行的内容，不含行尾终止符。
+        #expect(view.engine.selections == [
+            TextSelection(range: NSRange(location: 0, length: 5)),
+            TextSelection(range: NSRange(location: 6, length: 4)),
+        ])
+    }
+
+    @Test func selectLineMergesCursorsOnSameLine() {
+        let view = makeView(
+            "alpha\nbeta",
+            selections: [.caret(at: 0), .caret(at: 3)]
+        )
+
+        view.selectLine(nil)
+
+        // 同一行的多个光标产生相同范围，由 SelectionModel 去重为一个选区。
+        #expect(view.engine.selections == [
+            TextSelection(range: NSRange(location: 0, length: 5))
+        ])
+    }
+
+    @Test func selectLineOnEmptyLineKeepsZeroLengthSelection() {
+        let view = makeView("a\n\nb", selections: [.caret(at: 2)])
+
+        view.selectLine(nil)
+
+        #expect(view.engine.selections == [
+            TextSelection(range: NSRange(location: 2, length: 0))
+        ])
+    }
+
     // MARK: - 鼠标
 
     @Test func clickAndDragSelectText() {

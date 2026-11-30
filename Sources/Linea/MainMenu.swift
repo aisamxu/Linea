@@ -145,6 +145,8 @@ enum MainMenu {
         menu.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
         menu.addItem(item("Delete", #selector(NSText.delete(_:))))
         menu.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))
+        // ⌘L 选中光标所在逻辑行的内容，不含行尾终止符。
+        menu.addItem(item("Select Line", Selector(("selectLine:")), "l"))
 
         menu.addItem(.separator())
 

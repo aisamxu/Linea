@@ -722,11 +722,13 @@ public final class LineaTextView:
     }
 
     public override func selectLine(_ sender: Any?) {
-        let line = engine.lineNumber(at: engine.primarySelection.range.location)
-        commitSelections(
-            [TextSelection(range: engine.lineContentRange(at: line))],
-            source: .command
-        )
+        // 每个光标都选中自己所在逻辑行的内容；单光标行为与旧实现一致。
+        // 同一行的多个光标会生成相同范围，由 SelectionModel 去重。
+        let ranges = engine.selections.map { selection -> TextSelection in
+            let line = engine.lineNumber(at: selection.range.location)
+            return TextSelection(range: engine.lineContentRange(at: line))
+        }
+        commitSelections(ranges, source: .command)
     }
 
     public override func selectParagraph(_ sender: Any?) {
