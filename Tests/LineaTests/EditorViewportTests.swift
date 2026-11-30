@@ -126,15 +126,24 @@ final class EditorViewportTests: XCTestCase {
         waitForViewportToSettle(editor)
         XCTAssertEqual(editor.currentScrollOrigin.x, 600, accuracy: 1)
 
+        // 行内偏移接口使用行内坐标；文档 x 需要先减去正文左侧留白。
         let before = editor.textView.layoutEngine.localOffset(
             forLine: 0,
-            atX: editor.textView.horizontalScrollOffset
+            atX: max(
+                0,
+                editor.textView.horizontalScrollOffset
+                    - editor.textView.layoutEngine.textInsetX
+            )
         )
         editor.applyFontSize(20)
         waitForViewportToSettle(editor)
         let after = editor.textView.layoutEngine.localOffset(
             forLine: 0,
-            atX: editor.textView.horizontalScrollOffset
+            atX: max(
+                0,
+                editor.textView.horizontalScrollOffset
+                    - editor.textView.layoutEngine.textInsetX
+            )
         )
 
         XCTAssertGreaterThan(before, 0)

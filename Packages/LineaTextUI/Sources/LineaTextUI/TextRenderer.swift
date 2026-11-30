@@ -199,9 +199,13 @@ public struct TextRenderer {
             // isFlipped 视图中，文本空间的 +y 需要翻转成屏幕向上。
             context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             for fragment in fragments {
+                // 正文在行带内垂直居中；用主题 ascent 而不是片段自身度量，
+                // 避免同一行内不同分块/回退字体的基线上下跳动。
                 context.textPosition = CGPoint(
                     x: fragment.x,
-                    y: layout.y(forLine: lineNumber) + fragment.ascent
+                    y: layout.y(forLine: lineNumber)
+                        + theme.textBaselineOffset
+                        + theme.ascent
                 )
                 CTLineDraw(fragment.line, context)
             }
@@ -220,8 +224,10 @@ public struct TextRenderer {
         context.clip(to: dirtyRect)
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.textPosition = CGPoint(
-            x: 0,
-            y: layout.y(forLine: compositionLine.lineNumber) + compositionLine.ascent
+            x: theme.textInsetX,
+            y: layout.y(forLine: compositionLine.lineNumber)
+                + theme.textBaselineOffset
+                + theme.ascent
         )
         CTLineDraw(compositionLine.line, context)
         context.restoreGState()
@@ -259,7 +265,7 @@ public struct TextRenderer {
             )
         )
         let rect = CGRect(
-            x: startX,
+            x: theme.textInsetX + startX,
             y: layout.y(forLine: compositionLine.lineNumber),
             width: max(0, endX - startX),
             height: layout.lineHeight
@@ -280,9 +286,10 @@ public struct TextRenderer {
         let width = compositionLine.markedEndX - compositionLine.markedStartX
         guard width > 0 else { return }
         let rect = CGRect(
-            x: compositionLine.markedStartX,
+            x: theme.textInsetX + compositionLine.markedStartX,
             y: layout.y(forLine: compositionLine.lineNumber)
-                + compositionLine.ascent + 2,
+                + theme.textBaselineOffset
+                + theme.ascent + 2,
             width: width,
             height: 2
         )
@@ -307,7 +314,7 @@ public struct TextRenderer {
         // 组合期间光标在 marked text 内部，位置由输入法选区决定。
         if let compositionLine {
             let rect = CGRect(
-                x: compositionLine.caretX,
+                x: theme.textInsetX + compositionLine.caretX,
                 y: layout.y(forLine: compositionLine.lineNumber),
                 width: 2,
                 height: layout.lineHeight

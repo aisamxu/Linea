@@ -8,13 +8,17 @@ import Testing
 struct CoreTextLayoutEngineTests {
     private let theme = TextTheme.standard
 
-    private func makeLayout(_ text: String) -> CoreTextLayoutEngine {
+    private func makeLayout(
+        _ text: String,
+        textInsetX: CGFloat = 0
+    ) -> CoreTextLayoutEngine {
         let engine = EditorEngine(text: text)
         return CoreTextLayoutEngine(
             engine: engine,
             font: theme.font,
             tabInterval: theme.tabInterval,
-            lineHeightMultiple: theme.lineHeightMultiple
+            lineHeightMultiple: theme.lineHeightMultiple,
+            textInsetX: textInsetX
         )
     }
 
@@ -45,6 +49,36 @@ struct CoreTextLayoutEngineTests {
         let width = wideLayout.layoutLine(number: 1).width
         #expect(width > 20)
         #expect(wideLayout.documentWidth == width)
+    }
+
+    @Test func textInsetOffsetsDocumentGeometry() {
+        let layout = makeLayout("alpha\nbeta", textInsetX: 6)
+        #expect(layout.textInsetX == 6)
+
+        // 光标、选区、文本片段都使用文档坐标，统一包含左侧留白。
+        #expect(layout.caretRect(for: 0).minX == 6)
+        #expect(layout.rects(for: NSRange(location: 0, length: 2))[0].minX >= 6)
+        #expect(layout.fragments(forLine: 1, intersecting: 0...100)[0].x == 6)
+
+        // 命中测试先把文档 x 换回行内坐标。
+        #expect(layout.index(at: CGPoint(x: 6, y: 0)) == 0)
+        #expect(layout.index(at: CGPoint(x: 0, y: 0)) == 0)
+
+        layout.viewportWidth = 20
+        let width = layout.layoutLine(number: 1).width
+        #expect(layout.documentWidth == max(20, width + 6))
+    }
+
+    @Test func textBaselineOffsetCentersThemeMetricsInLineBand() {
+        for size in [CGFloat(10), 13, 16, 24] {
+            let theme = TextTheme.standard(fontSize: size)
+            let expected = max(
+                0,
+                (theme.lineHeight - (theme.ascent + theme.descent)) / 2
+            )
+            #expect(theme.textBaselineOffset == expected)
+            #expect(theme.textBaselineOffset >= 0)
+        }
     }
 
     @Test func emptyDocumentStillHasOneLine() {

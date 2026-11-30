@@ -140,7 +140,8 @@ public final class LineaTextView:
             engine: engine,
             font: theme.font,
             tabInterval: theme.tabInterval,
-            lineHeightMultiple: theme.lineHeightMultiple
+            lineHeightMultiple: theme.lineHeightMultiple,
+            textInsetX: theme.textInsetX
         )
         self.displayedVersion = engine.version
         super.init(frame: .zero)
@@ -231,7 +232,8 @@ public final class LineaTextView:
             engine: engine,
             font: theme.font,
             tabInterval: theme.tabInterval,
-            lineHeightMultiple: theme.lineHeightMultiple
+            lineHeightMultiple: theme.lineHeightMultiple,
+            textInsetX: theme.textInsetX
         )
         newEngine.viewportWidth = viewportWidth
         // 新引擎尚未排版任何行，先按字号比例继承旧的最大行宽，
@@ -273,6 +275,7 @@ public final class LineaTextView:
                 != (CTFontCopyPostScriptName(rhs.font) as String)
             || lhs.tabInterval != rhs.tabInterval
             || lhs.lineHeightMultiple != rhs.lineHeightMultiple
+            || lhs.textInsetX != rhs.textInsetX
     }
 
     /// 把文档尺寸同步到 frame；滚动视图据此决定滚动条范围。

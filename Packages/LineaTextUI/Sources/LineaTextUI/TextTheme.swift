@@ -9,6 +9,8 @@ public struct TextTheme {
     public var font: CTFont
     public var tabInterval: CGFloat
     public var lineHeightMultiple: CGFloat
+    /// 正文左侧留白。低层默认 0；App 层注入 6，避免正文贴住行号分隔线。
+    public var textInsetX: CGFloat
 
     public var background: NSColor
     public var text: NSColor
@@ -24,6 +26,7 @@ public struct TextTheme {
         font: CTFont? = nil,
         tabInterval: CGFloat = 28,
         lineHeightMultiple: CGFloat = 1.2,
+        textInsetX: CGFloat = 0,
         background: NSColor = .textBackgroundColor,
         text: NSColor = .textColor,
         selection: NSColor = .selectedTextBackgroundColor,
@@ -35,6 +38,7 @@ public struct TextTheme {
         self.font = font ?? Self.defaultFont()
         self.tabInterval = tabInterval
         self.lineHeightMultiple = lineHeightMultiple
+        self.textInsetX = max(0, textInsetX)
         self.background = background
         self.text = text
         self.selection = selection
@@ -72,6 +76,14 @@ public struct TextTheme {
     /// 固定行高。取整避免滚动时行间出现亚像素缝隙。
     public var lineHeight: CGFloat {
         ceil((ascent + descent + leading) * lineHeightMultiple)
+    }
+
+    /// 正文字形框在行带内的垂直偏移。
+    ///
+    /// 行高大于字形高度时，把多余空间上下均分，正文和行号都以
+    /// `lineTop + lineHeight / 2` 为中心，形成对称的上下行距。
+    public var textBaselineOffset: CGFloat {
+        max(0, (lineHeight - (ascent + descent)) / 2)
     }
 
     private static func defaultFont() -> CTFont {

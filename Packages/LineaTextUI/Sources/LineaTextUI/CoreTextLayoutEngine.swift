@@ -12,12 +12,14 @@ import LineaCore
 /// - 选区/光标矩形按行相交计算，不在视图层创建逐光标子视图。
 public final class CoreTextLayoutEngine: TextLayoutEngine {
     public let lineHeight: CGFloat
+    /// 正文左侧留白；所有对外绝对 x 都包含该偏移。
+    public let textInsetX: CGFloat
 
     public var documentHeight: CGFloat {
         CGFloat(lineCount) * lineHeight
     }
     public var documentWidth: CGFloat {
-        max(viewportWidth, measuredMaxWidth)
+        max(viewportWidth, measuredMaxWidth + textInsetX)
     }
 
     public var viewportWidth: CGFloat = 0 {
@@ -50,10 +52,12 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
         engine: EditorEngine,
         font: CTFont,
         tabInterval: CGFloat = 28,
-        lineHeightMultiple: CGFloat = 1.2
+        lineHeightMultiple: CGFloat = 1.2,
+        textInsetX: CGFloat = 0
     ) {
         self.engine = engine
         self.font = font
+        self.textInsetX = max(0, textInsetX)
         self.lineHeight = ceil(
             (CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
                 * lineHeightMultiple
@@ -196,15 +200,32 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
         intersecting xRange: ClosedRange<CGFloat>
     ) -> [TextFragment] {
         let textLine = layoutLine(number: line)
+        // 片段内部坐标是行内坐标；先用去掉 inset 的范围做相交判断，
+        // 返回前再统一加上 inset，保证调用方拿到的都是文档坐标。
+        let localRange = (xRange.lowerBound - textInsetX)...(xRange.upperBound - textInsetX)
+        let rawFragments: [TextFragment]
         if let fragment = textLine.fragment {
             guard !textLine.isEmpty else { return [] }
             let end = fragment.x + fragment.width
-            guard end >= xRange.lowerBound, fragment.x <= xRange.upperBound else {
+            guard end >= localRange.lowerBound, fragment.x <= localRange.upperBound else {
                 return []
             }
-            return [fragment]
+            rawFragments = [fragment]
+        } else {
+            rawFragments = textLine.chunkLayout?.fragments(intersecting: localRange) ?? []
         }
-        return textLine.chunkLayout?.fragments(intersecting: xRange) ?? []
+        guard textInsetX != 0 else { return rawFragments }
+        return rawFragments.map { fragment in
+            TextFragment(
+                contentRange: fragment.contentRange,
+                line: fragment.line,
+                x: fragment.x + textInsetX,
+                width: fragment.width,
+                ascent: fragment.ascent,
+                descent: fragment.descent,
+                leading: fragment.leading
+            )
+        }
     }
 
     // MARK: - 输入法组合
@@ -420,7 +441,7 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
             guard x2 >= x1 else { continue }
             rects.append(
                 CGRect(
-                    x: x1,
+                    x: x1 + textInsetX,
                     y: y(forLine: lineNumber),
                     width: x2 - x1,
                     height: lineHeight
@@ -440,7 +461,7 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
         )
         let x = x(forLine: lineNumber, localOffset: local)
         return CGRect(
-            x: x,
+            x: x + textInsetX,
             y: y(forLine: lineNumber),
             width: 2,
             height: lineHeight
@@ -450,7 +471,8 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
     public func index(at point: CGPoint) -> Int {
         let lineNumber = lineNumber(atY: point.y)
         let textLine = layoutLine(number: lineNumber)
-        let local = localOffset(forLine: lineNumber, atX: max(0, point.x))
+        // 文档 x 先去掉左侧留白，再换算成行内偏移。
+        let local = localOffset(forLine: lineNumber, atX: max(0, point.x - textInsetX))
         return textLine.contentRange.location + local
     }
 
@@ -461,7 +483,7 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
             : y
         let lineNumber = lineNumber(atY: targetY)
         let textLine = layoutLine(number: lineNumber)
-        let local = localOffset(forLine: lineNumber, atX: max(0, x))
+        let local = localOffset(forLine: lineNumber, atX: max(0, x - textInsetX))
         return textLine.contentRange.location + local
     }
 
