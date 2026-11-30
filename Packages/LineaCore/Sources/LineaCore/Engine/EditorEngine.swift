@@ -179,6 +179,54 @@ public final class EditorEngine {
         perform(edits: edits, origin: origin)
     }
 
+    /// 多光标按行分发粘贴：每个光标插入对应的一行文本。
+    ///
+    /// 仅在以下条件全部满足时生效，否则返回 nil，由调用方回退整段粘贴：
+    /// 可编辑、光标数大于 1、所有选区都是零长度光标、行数与光标数完全相等。
+    ///
+    /// 光标按文档位置升序与 `lines` 一一配对；每个编辑只插入不含行终止符
+    /// 的行内容，因此不会新增逻辑行。所有插入合并为一次事务，一次撤销即可回退。
+    @discardableResult
+    public func replaceSelections(
+        withLines lines: [String],
+        origin: EditOrigin = .paste
+    ) -> EditorChange? {
+        guard isEditable else { return nil }
+
+        let selections = selectionModel.selections
+        guard selections.count > 1,
+              selections.allSatisfy(\.isCaret),
+              lines.count == selections.count
+        else {
+            return nil
+        }
+
+        // 按文档位置升序配对；SelectionModel 已去重，正常不会出现同位置光标。
+        let sorted = selections.enumerated().sorted {
+            $0.element.range.location < $1.element.range.location
+        }
+
+        var edits: [TextEdit] = []
+        var selectionEnds = [Int](repeating: 0, count: selections.count)
+        var insertedLength = 0
+        for (rank, entry) in sorted.enumerated() {
+            let line = lines[rank]
+            let location = entry.element.range.location
+            edits.append(TextEdit(range: entry.element.range, replacement: line))
+            // 分发后的光标应停在本行文本末尾：原位置 + 前面各行已插入长度 + 本行长度。
+            selectionEnds[entry.offset] = location + insertedLength + line.utf16.count
+            insertedLength += line.utf16.count
+        }
+
+        // 按原选区顺序构造，最后一个原选区仍是主选区。
+        let selectionAfter = selectionEnds.map { TextSelection.caret(at: $0) }
+        return perform(
+            edits: edits,
+            origin: origin,
+            explicitSelectionAfter: selectionAfter
+        )
+    }
+
     /// 删除所有非空选区；只有光标时不做任何事。
     public func deleteSelections(origin: EditOrigin = .deletion) {
         performDeletion(

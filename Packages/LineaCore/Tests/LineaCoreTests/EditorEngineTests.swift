@@ -319,6 +319,111 @@ struct EditorEngineTests {
         #expect(engine.selections == [.caret(at: 4)])
     }
 
+    // MARK: - 多光标按行分发粘贴
+
+    @Test func replaceSelectionsWithLinesInsertsEachLineAtItsCursor() {
+        let text = "one\ntwo\nthree"
+        let engine = EditorEngine(
+            text: text,
+            selections: [.caret(at: 3), .caret(at: 7), .caret(at: 13)]
+        )
+        var changes: [EditorChange] = []
+        engine.onChange = { changes.append($0) }
+
+        let change = engine.replaceSelections(withLines: ["1", "2", "3"])
+
+        #expect(engine.text == "one1\ntwo2\nthree3")
+        // 每个光标停在自己插入行的末尾，行数不因粘贴变化。
+        #expect(engine.selections == [.caret(at: 4), .caret(at: 9), .caret(at: 16)])
+        #expect(change?.lineCountBefore == 3)
+        #expect(change?.lineCountAfter == 3)
+        #expect(change?.origin == .paste)
+        // 所有插入是一个事务、一次通知、一次撤销。
+        #expect(changes.count == 1)
+        #expect(engine.history.undoCount == 1)
+
+        #expect(engine.undo())
+        #expect(engine.text == text)
+        #expect(engine.selections == [.caret(at: 3), .caret(at: 7), .caret(at: 13)])
+    }
+
+    @Test func lineDistributionPairsByDocumentOrderNotSelectionOrder() {
+        // 光标按用户操作顺序保存，与文档顺序相反；分发必须按文档位置配对。
+        let engine = EditorEngine(
+            text: "one\ntwo\nthree",
+            selections: [.caret(at: 13), .caret(at: 3)]
+        )
+
+        engine.replaceSelections(withLines: ["B", "A"])
+
+        #expect(engine.text == "oneB\ntwo\nthreeA")
+        // 结果按原选区顺序排列，最后一个原选区仍是主选区。
+        #expect(engine.selections == [.caret(at: 15), .caret(at: 4)])
+        #expect(engine.primarySelection == .caret(at: 4))
+    }
+
+    @Test func lineDistributionWithEmptyLineStillAppliesOtherLines() {
+        let engine = EditorEngine(
+            text: "aa\nbb",
+            selections: [.caret(at: 2), .caret(at: 5)]
+        )
+
+        let change = engine.replaceSelections(withLines: ["", "X"])
+
+        #expect(change != nil)
+        #expect(engine.text == "aa\nbbX")
+        #expect(engine.selections == [.caret(at: 2), .caret(at: 6)])
+        #expect(engine.history.undoCount == 1)
+    }
+
+    @Test func lineDistributionRejectsMismatchedInput() {
+        // 光标数与行数不等：回退整段粘贴由调用方负责，引擎不改状态。
+        let mismatched = EditorEngine(
+            text: "a\nb",
+            selections: [.caret(at: 1), .caret(at: 3)]
+        )
+        #expect(mismatched.replaceSelections(withLines: ["only one"]) == nil)
+        #expect(mismatched.text == "a\nb")
+        #expect(!mismatched.isDirty)
+
+        // 只有一个光标：即使行数相等也不分发。
+        let single = EditorEngine(text: "a", selections: [.caret(at: 1)])
+        #expect(single.replaceSelections(withLines: ["x"]) == nil)
+        #expect(single.text == "a")
+
+        // 存在非空选区：不满足“全是光标”的条件。
+        let selecting = EditorEngine(
+            text: "ab\ncd",
+            selections: [
+                .caret(at: 1),
+                TextSelection(range: NSRange(location: 3, length: 1)),
+            ]
+        )
+        #expect(selecting.replaceSelections(withLines: ["x", "y"]) == nil)
+        #expect(selecting.text == "ab\ncd")
+
+        // 编辑冻结时拒绝。
+        let frozen = EditorEngine(
+            text: "a\nb",
+            selections: [.caret(at: 1), .caret(at: 3)]
+        )
+        frozen.isEditable = false
+        #expect(frozen.replaceSelections(withLines: ["x", "y"]) == nil)
+    }
+
+    @Test func allEmptyLinesAreHandledWithoutHistoryEntry() {
+        // 全部是空行时没有实际编辑：引擎返回 nil，但调用方仍应视为按行处理。
+        let engine = EditorEngine(
+            text: "ab",
+            selections: [.caret(at: 0), .caret(at: 2)]
+        )
+
+        #expect(engine.replaceSelections(withLines: ["", ""]) == nil)
+        #expect(engine.text == "ab")
+        #expect(engine.history.undoCount == 0)
+        #expect(!engine.isDirty)
+    }
+
     // MARK: - 撤销 / 重做
 
     @Test func undoRedoRestoresTextAndSelections() {

@@ -811,15 +811,38 @@ public final class LineaTextView:
 
     /// 始终按纯文本粘贴，避免从浏览器等应用带入字体和颜色。
     @objc public func pasteAsPlainText(_ sender: Any?) {
-        guard engine.isEditable,
-              let text = NSPasteboard.general.string(forType: .string),
+        guard let text = NSPasteboard.general.string(forType: .string),
               !text.isEmpty
         else {
             return
         }
         // 粘贴前先提交组合，避免丢失 marked text 或把半成品拼进新文本。
         commitPendingInput()
-        engine.replaceSelections(with: text, origin: .paste)
+        pastePlainText(text)
+    }
+
+    /// 粘贴一段纯文本，返回是否处理。
+    ///
+    /// 多光标数量与剪贴板行数完全相等时按行分发，每个光标只插入对应一行，
+    /// 不因剪贴板换行新增逻辑行；条件不满足时保持原有整段粘贴行为。
+    @discardableResult
+    func pastePlainText(_ text: String) -> Bool {
+        guard engine.isEditable, !text.isEmpty else { return false }
+
+        let lines = ClipboardLineSplitter.split(text)
+        let selections = engine.selections
+        let canDistribute = selections.count > 1
+            && selections.allSatisfy(\.isCaret)
+            && lines.count == selections.count
+
+        if canDistribute {
+            // 即使各行都是空行、没有实际文本变更，也视为已按行处理，
+            // 不再回退成把整段文本插到每个光标的默认粘贴。
+            engine.replaceSelections(withLines: lines, origin: .paste)
+        } else {
+            engine.replaceSelections(with: text, origin: .paste)
+        }
+        return true
     }
 
     // MARK: - 菜单校验
