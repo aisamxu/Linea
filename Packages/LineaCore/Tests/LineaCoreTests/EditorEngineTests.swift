@@ -424,6 +424,107 @@ struct EditorEngineTests {
         #expect(!engine.isDirty)
     }
 
+    // MARK: - Shift+Enter 行尾换行
+
+    @Test func insertNewlineAtLineEndsFromAnywhereInLine() {
+        // 行首、行中、行尾三种光标位置结果完全一致。
+        for caret in [0, 2, 5] {
+            let engine = EditorEngine(text: "alpha\nbeta", selections: [.caret(at: caret)])
+
+            #expect(engine.insertNewlineAtLineEnds())
+
+            #expect(engine.text == "alpha\n\nbeta")
+            #expect(engine.selections == [.caret(at: 6)])
+            #expect(engine.lineCount == 3)
+            #expect(engine.history.undoCount == 1)
+        }
+    }
+
+    @Test func insertNewlineAtLineEndsMatchesPlainEnterAtLineEnd() {
+        let shift = EditorEngine(text: "abc\ndef", selections: [.caret(at: 3)])
+        shift.insertNewlineAtLineEnds()
+
+        let plain = EditorEngine(text: "abc\ndef", selections: [.caret(at: 3)])
+        plain.insertText("\n")
+
+        #expect(shift.text == plain.text)
+        #expect(shift.selections == plain.selections)
+    }
+
+    @Test func insertNewlineAtLineEndsHandlesCRLF() {
+        let engine = EditorEngine(text: "ab\r\ncd", selections: [.caret(at: 1)])
+
+        #expect(engine.insertNewlineAtLineEnds())
+
+        // 换行插在 \r\n 之前，不拆开 CRLF，也不破坏原行内容。
+        #expect(engine.text == "ab\n\r\ncd")
+        #expect(engine.selections == [.caret(at: 3)])
+        #expect(engine.lineCount == 3)
+    }
+
+    @Test func insertNewlineAtLineEndsHandlesEmptyDocumentAndEOF() {
+        let empty = EditorEngine(text: "", selections: [.caret(at: 0)])
+        #expect(empty.insertNewlineAtLineEnds())
+        #expect(empty.text == "\n")
+        #expect(empty.selections == [.caret(at: 1)])
+        #expect(empty.lineCount == 2)
+
+        let eof = EditorEngine(text: "a", selections: [.caret(at: 0)])
+        #expect(eof.insertNewlineAtLineEnds())
+        #expect(eof.text == "a\n")
+        #expect(eof.selections == [.caret(at: 2)])
+    }
+
+    @Test func insertNewlineAtLineEndsAppliesToEveryCursorLine() {
+        let engine = EditorEngine(text: "one\ntwo", selections: [.caret(at: 1), .caret(at: 5)])
+        var changes = 0
+        engine.onChange = { _ in changes += 1 }
+
+        #expect(engine.insertNewlineAtLineEnds())
+
+        // 两行各自追加换行，原行内容完整；光标落在各自新行行首。
+        #expect(engine.text == "one\n\ntwo\n")
+        #expect(engine.selections == [.caret(at: 4), .caret(at: 9)])
+        #expect(engine.lineCount == 4)
+        // 一次事务、一次通知。
+        #expect(changes == 1)
+        #expect(engine.history.undoCount == 1)
+    }
+
+    @Test func insertNewlineAtLineEndsDeduplicatesCursorsOnSameLine() {
+        let engine = EditorEngine(text: "abc", selections: [.caret(at: 0), .caret(at: 2)])
+
+        #expect(engine.insertNewlineAtLineEnds())
+
+        #expect(engine.text == "abc\n")
+        #expect(engine.selections == [.caret(at: 4)])
+        #expect(engine.history.undoCount == 1)
+    }
+
+    @Test func insertNewlineAtLineEndsUndoRestoresOnce() {
+        let engine = EditorEngine(text: "abc", selections: [.caret(at: 1)])
+        engine.insertNewlineAtLineEnds()
+
+        #expect(engine.undo())
+        #expect(engine.text == "abc")
+        #expect(engine.selections == [.caret(at: 1)])
+    }
+
+    @Test func insertNewlineAtLineEndsRejectsNonCaretSelectionAndFrozenEditing() {
+        let selecting = EditorEngine(
+            text: "abc",
+            selections: [TextSelection(range: NSRange(location: 0, length: 2))]
+        )
+        #expect(!selecting.insertNewlineAtLineEnds())
+        #expect(selecting.text == "abc")
+        #expect(selecting.history.undoCount == 0)
+
+        let frozen = EditorEngine(text: "abc", selections: [.caret(at: 0)])
+        frozen.isEditable = false
+        #expect(!frozen.insertNewlineAtLineEnds())
+        #expect(frozen.text == "abc")
+    }
+
     // MARK: - 撤销 / 重做
 
     @Test func undoRedoRestoresTextAndSelections() {

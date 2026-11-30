@@ -159,6 +159,41 @@ public final class EditorEngine {
         replaceSelections(with: text, origin: .typing)
     }
 
+    /// Shift+Enter：在每个光标所在逻辑行的行尾插入换行，不拆分当前行。
+    ///
+    /// 仅在可编辑、非输入法组合状态且所有选区都是零长度光标时生效；
+    /// 否则返回 false，由调用方回退到系统默认的换行处理（例如有选区时拆分）。
+    /// 同一行的多个光标只插入一个换行，所有插入是一次事务、一次撤销。
+    @discardableResult
+    public func insertNewlineAtLineEnds(origin: EditOrigin = .typing) -> Bool {
+        guard isEditable, !isComposing else { return false }
+
+        let selections = selectionModel.selections
+        guard selections.allSatisfy(\.isCaret) else { return false }
+
+        // 光标可能不在行尾，统一改为在该逻辑行内容末尾（CRLF 的 \r 之前）插入。
+        let lineEnds = Set(selections.map { contentEnd(at: $0.range.location) })
+            .sorted()
+
+        // 新行首位置 = 原行尾 + 本行插入的换行 + 更靠前位置已插入的换行数。
+        var newLineStarts: [Int: Int] = [:]
+        for (index, lineEnd) in lineEnds.enumerated() {
+            newLineStarts[lineEnd] = lineEnd + 1 + index
+        }
+
+        let selectionAfter = selections.map {
+            TextSelection.caret(at: newLineStarts[contentEnd(at: $0.range.location)] ?? 0)
+        }
+        let edits = lineEnds.map {
+            TextEdit(range: NSRange(location: $0, length: 0), replacement: "\n")
+        }
+        return perform(
+            edits: edits,
+            origin: origin,
+            explicitSelectionAfter: selectionAfter
+        ) != nil
+    }
+
     /// 用文本替换所有选区（键入、粘贴、剪切后的插入）。
     public func replaceSelections(
         with text: String,

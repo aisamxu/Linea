@@ -22,6 +22,25 @@ struct LineaTextViewEditingTests {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
+    private func returnEvent(
+        modifiers: NSEvent.ModifierFlags,
+        keyCode: UInt16 = 36,
+        characters: String = "\r"
+    ) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: false,
+            keyCode: keyCode
+        )
+    }
+
     // MARK: - 插入
 
     @Test func insertingTextReplacesCaretsAndSelections() {
@@ -509,6 +528,56 @@ struct LineaTextViewEditingTests {
         view.isEditable = false
         #expect(!view.pastePlainText("x"))
         #expect(view.engine.text == "a")
+    }
+
+    // MARK: - Shift+Enter 行尾换行
+
+    @Test func shiftReturnInsertsNewlineAtLogicalLineEnd() throws {
+        let view = makeView("alpha\nbeta", selections: [.caret(at: 2)])
+        let event = try #require(returnEvent(modifiers: .shift))
+
+        view.keyDown(with: event)
+
+        // 不拆分当前行，新行追加在原逻辑行之后。
+        #expect(view.engine.text == "alpha\n\nbeta")
+        #expect(view.engine.selections == [.caret(at: 6)])
+        #expect(view.engine.lineCount == 3)
+    }
+
+    @Test func keypadShiftEnterBehavesTheSame() throws {
+        let view = makeView("alpha\nbeta", selections: [.caret(at: 4)])
+        let event = try #require(returnEvent(modifiers: .shift, keyCode: 76))
+
+        view.keyDown(with: event)
+
+        #expect(view.engine.text == "alpha\n\nbeta")
+        #expect(view.engine.selections == [.caret(at: 6)])
+    }
+
+    @Test func plainReturnKeepsSplittingCurrentLine() throws {
+        let view = makeView("alpha\nbeta", selections: [.caret(at: 2)])
+        let event = try #require(returnEvent(modifiers: []))
+
+        view.keyDown(with: event)
+
+        // 普通 Enter 仍是原有行为：在光标处拆分当前行。
+        #expect(view.engine.text == "al\npha\nbeta")
+        #expect(view.engine.selections == [.caret(at: 3)])
+    }
+
+    @Test func shiftReturnWithSelectionFallsBackToPlainReturn() throws {
+        let selection = TextSelection(range: NSRange(location: 0, length: 2))
+        let shifted = makeView("abc", selections: [selection])
+        let plain = makeView("abc", selections: [selection])
+        let shiftEvent = try #require(returnEvent(modifiers: .shift))
+        let plainEvent = try #require(returnEvent(modifiers: []))
+
+        shifted.keyDown(with: shiftEvent)
+        plain.keyDown(with: plainEvent)
+
+        // 有非空选区时不做行尾换行，完全回退到系统默认的 Return 处理。
+        #expect(shifted.engine.text == plain.engine.text)
+        #expect(shifted.engine.selections == plain.engine.selections)
     }
 
     // MARK: - 多光标命令

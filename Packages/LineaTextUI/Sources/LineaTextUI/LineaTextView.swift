@@ -470,6 +470,18 @@ public final class LineaTextView:
     // MARK: - 键盘输入
 
     public override func keyDown(with event: NSEvent) {
+        // Shift+Enter / Shift+小键盘 Enter：不拆分当前行，统一在逻辑行尾换行。
+        // 只认单独按住 Shift；带 ⌘/⌃/⌥ 的组合保持系统原有行为。
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if (event.keyCode == 36 || event.keyCode == 76),
+           modifiers.contains(.shift),
+           !modifiers.contains(.command),
+           !modifiers.contains(.control),
+           !modifiers.contains(.option),
+           engine.insertNewlineAtLineEnds()
+        {
+            return
+        }
         // 普通文本走 insertText(_:replacementRange:)；命令走标准键位绑定。
         interpretKeyEvents([event])
     }
