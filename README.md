@@ -2,7 +2,7 @@
 
 ![Linea 图标](Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png)
 
-Linea 是一个轻量、原生、多光标的 macOS 纯文本编辑器。窗口、菜单和标签栏使用 AppKit / SwiftUI 搭建，编辑与布局由项目自建的 [LineaCore](Packages/LineaCore) 和 [LineaTextUI](Packages/LineaTextUI) 承担：前者是基于 piece tree 的文本内核（文本、行索引、选区、事务、撤销、多光标），后者基于 CoreText 做视口虚拟化布局与直接绘制，不依赖 TextKit / STTextView。
+Linea 是一个轻量、原生、多光标的 macOS 纯文本编辑器。窗口、菜单和标签栏使用 AppKit / SwiftUI 搭建，编辑与布局由自建的 [LineaCore](Packages/LineaCore) 和 [LineaTextUI](Packages/LineaTextUI) 承担：前者是基于 piece tree 的文本内核（文本、行索引、选区、事务、撤销、多光标），后者基于 CoreText 做视口虚拟化布局与直接绘制。
 
 - 只支持 Apple 芯片（arm64），最低 macOS 14。
 - 只处理 UTF-8 纯文本，不换行、横向滚动，跟随系统浅色/深色外观。
@@ -82,7 +82,7 @@ Linea 是一个轻量、原生、多光标的 macOS 纯文本编辑器。窗口�
 
 要求：macOS 14+、Apple 芯片、Xcode 26、[XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
-编辑内核与布局层是两个本地 Swift Package（`Packages/LineaCore`、`Packages/LineaTextUI`），`xcodegen generate` 会直接引用，无需额外拉取依赖。旧版 STTextView vendored 副本与其补丁说明已归档到 [Documentation/History/STTextViewPatches.md](Documentation/History/STTextViewPatches.md)。
+编辑内核与布局层是两个本地 Swift Package（`Packages/LineaCore`、`Packages/LineaTextUI`），`xcodegen generate` 会直接引用，无需额外拉取依赖。
 
 ```bash
 brew install xcodegen
@@ -174,4 +174,4 @@ shasum -a 256 -c Linea-1.3.0-macos-arm64.dmg.sha256
 
 ## 许可证
 
-Linea 以 **GPL-3.0** 发布，完整文本见 [LICENSE](LICENSE)。项目不再包含第三方编辑器依赖，除系统框架外没有其他运行时许可证约束。
+Linea 以 **GPL-3.0** 发布，完整文本见 [LICENSE](LICENSE)。
