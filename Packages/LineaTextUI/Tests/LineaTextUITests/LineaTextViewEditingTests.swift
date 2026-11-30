@@ -22,6 +22,25 @@ struct LineaTextViewEditingTests {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
+    private func returnEvent(
+        modifiers: NSEvent.ModifierFlags,
+        keyCode: UInt16 = 36,
+        characters: String = "\r"
+    ) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: false,
+            keyCode: keyCode
+        )
+    }
+
     // MARK: - 插入
 
     @Test func insertingTextReplacesCaretsAndSelections() {
@@ -235,6 +254,45 @@ struct LineaTextViewEditingTests {
         #expect(view.engine.selections == [.caret(at: 16)])
     }
 
+    @Test func selectLineAppliesToEveryCursor() {
+        let view = makeView(
+            "alpha\nbeta\ngamma",
+            selections: [.caret(at: 1), .caret(at: 8)]
+        )
+
+        view.selectLine(nil)
+
+        // 两个光标分别选中各自所在行的内容，不含行尾终止符。
+        #expect(view.engine.selections == [
+            TextSelection(range: NSRange(location: 0, length: 5)),
+            TextSelection(range: NSRange(location: 6, length: 4)),
+        ])
+    }
+
+    @Test func selectLineMergesCursorsOnSameLine() {
+        let view = makeView(
+            "alpha\nbeta",
+            selections: [.caret(at: 0), .caret(at: 3)]
+        )
+
+        view.selectLine(nil)
+
+        // 同一行的多个光标产生相同范围，由 SelectionModel 去重为一个选区。
+        #expect(view.engine.selections == [
+            TextSelection(range: NSRange(location: 0, length: 5))
+        ])
+    }
+
+    @Test func selectLineOnEmptyLineKeepsZeroLengthSelection() {
+        let view = makeView("a\n\nb", selections: [.caret(at: 2)])
+
+        view.selectLine(nil)
+
+        #expect(view.engine.selections == [
+            TextSelection(range: NSRange(location: 2, length: 0))
+        ])
+    }
+
     // MARK: - 鼠标
 
     @Test func clickAndDragSelectText() {
@@ -363,6 +421,163 @@ struct LineaTextViewEditingTests {
         #expect(pasteboard.string(forType: .string) == "c\ndef")
 
         pasteboard.clearContents()
+    }
+
+    // MARK: - 多光标按行分发粘贴
+
+    @Test func pasteDistributesLinesWhenCursorCountMatches() {
+        let text = "L1\nL2\nL3\nL4\nL5"
+        let view = makeView(
+            text,
+            selections: [
+                .caret(at: 2), .caret(at: 5), .caret(at: 8), .caret(at: 11),
+                .caret(at: 14),
+            ]
+        )
+
+        #expect(view.pastePlainText("a\nb\nc\nd\ne"))
+        #expect(view.engine.text == "L1a\nL2b\nL3c\nL4d\nL5e")
+        // 剪贴板换行只用于分发，不产生新的逻辑行。
+        #expect(view.engine.lineCount == 5)
+        #expect(view.engine.selections == [
+            .caret(at: 3), .caret(at: 7), .caret(at: 11), .caret(at: 15),
+            .caret(at: 19),
+        ])
+
+        // 一次撤销完整回退文本与选区。
+        view.undo(nil)
+        #expect(view.engine.text == text)
+        #expect(view.engine.selections == [
+            .caret(at: 2), .caret(at: 5), .caret(at: 8), .caret(at: 11),
+            .caret(at: 14),
+        ])
+    }
+
+    @Test func pasteDistributionFollowsDocumentOrderNotCursorOrder() {
+        // 光标按用户操作顺序保存，与文档顺序相反。
+        let view = makeView(
+            "aa\nbb",
+            selections: [.caret(at: 5), .caret(at: 1)]
+        )
+
+        #expect(view.pastePlainText("B\nA"))
+
+        #expect(view.engine.text == "aBa\nbbA")
+        #expect(view.engine.selections == [.caret(at: 7), .caret(at: 2)])
+        #expect(view.engine.lineCount == 2)
+    }
+
+    @Test func pasteDistributionWorksAtMiddleOfLine() {
+        let view = makeView(
+            "abcd",
+            selections: [.caret(at: 1), .caret(at: 3)]
+        )
+
+        #expect(view.pastePlainText("X\nY"))
+
+        // 按光标所在位置插入，而不是行尾。
+        #expect(view.engine.text == "aXbcYd")
+        #expect(view.engine.lineCount == 1)
+    }
+
+    @Test func pasteFallsBackWhenCountsDoNotMatch() {
+        let view = makeView(
+            "x\ny",
+            selections: [.caret(at: 1), .caret(at: 3)]
+        )
+
+        // 2 个光标、3 行文本：保持整段文本插入到每个光标的默认行为。
+        #expect(view.pastePlainText("a\nb\nc"))
+        #expect(view.engine.text == "xa\nb\nc\nya\nb\nc")
+    }
+
+    @Test func pasteFallsBackForSingleCursorOrNonCaretSelection() {
+        let single = makeView("a", selections: [.caret(at: 1)])
+        #expect(single.pastePlainText("x\ny"))
+        // 单光标即使行数相等也按整段粘贴。
+        #expect(single.engine.text == "ax\ny")
+
+        let selecting = makeView(
+            "ab\ncd",
+            selections: [.caret(at: 1), TextSelection(range: NSRange(location: 3, length: 1))]
+        )
+        #expect(selecting.pastePlainText("x\ny"))
+        // 存在非空选区时按原逻辑用整段文本替换每个选区。
+        #expect(selecting.engine.text == "ax\nyb\nx\nyd")
+    }
+
+    @Test func pasteAllEmptyLinesIsHandledWithoutEditing() {
+        let view = makeView(
+            "ab",
+            selections: [.caret(at: 0), .caret(at: 2)]
+        )
+
+        // 两个换行分割出两个空行，与光标数相等：视为已按行处理，
+        // 不产生编辑，也不回退为在每个光标插入换行。
+        #expect(view.pastePlainText("\n\n"))
+        #expect(view.engine.text == "ab")
+        #expect(view.engine.lineCount == 1)
+        #expect(view.engine.history.undoCount == 0)
+    }
+
+    @Test func pastePlainTextRejectsEmptyTextAndFrozenEditing() {
+        let view = makeView("a", selections: [.caret(at: 1)])
+        #expect(!view.pastePlainText(""))
+        #expect(view.engine.text == "a")
+
+        view.isEditable = false
+        #expect(!view.pastePlainText("x"))
+        #expect(view.engine.text == "a")
+    }
+
+    // MARK: - Shift+Enter 行尾换行
+
+    @Test func shiftReturnInsertsNewlineAtLogicalLineEnd() throws {
+        let view = makeView("alpha\nbeta", selections: [.caret(at: 2)])
+        let event = try #require(returnEvent(modifiers: .shift))
+
+        view.keyDown(with: event)
+
+        // 不拆分当前行，新行追加在原逻辑行之后。
+        #expect(view.engine.text == "alpha\n\nbeta")
+        #expect(view.engine.selections == [.caret(at: 6)])
+        #expect(view.engine.lineCount == 3)
+    }
+
+    @Test func keypadShiftEnterBehavesTheSame() throws {
+        let view = makeView("alpha\nbeta", selections: [.caret(at: 4)])
+        let event = try #require(returnEvent(modifiers: .shift, keyCode: 76))
+
+        view.keyDown(with: event)
+
+        #expect(view.engine.text == "alpha\n\nbeta")
+        #expect(view.engine.selections == [.caret(at: 6)])
+    }
+
+    @Test func plainReturnKeepsSplittingCurrentLine() throws {
+        let view = makeView("alpha\nbeta", selections: [.caret(at: 2)])
+        let event = try #require(returnEvent(modifiers: []))
+
+        view.keyDown(with: event)
+
+        // 普通 Enter 仍是原有行为：在光标处拆分当前行。
+        #expect(view.engine.text == "al\npha\nbeta")
+        #expect(view.engine.selections == [.caret(at: 3)])
+    }
+
+    @Test func shiftReturnWithSelectionFallsBackToPlainReturn() throws {
+        let selection = TextSelection(range: NSRange(location: 0, length: 2))
+        let shifted = makeView("abc", selections: [selection])
+        let plain = makeView("abc", selections: [selection])
+        let shiftEvent = try #require(returnEvent(modifiers: .shift))
+        let plainEvent = try #require(returnEvent(modifiers: []))
+
+        shifted.keyDown(with: shiftEvent)
+        plain.keyDown(with: plainEvent)
+
+        // 有非空选区时不做行尾换行，完全回退到系统默认的 Return 处理。
+        #expect(shifted.engine.text == plain.engine.text)
+        #expect(shifted.engine.selections == plain.engine.selections)
     }
 
     // MARK: - 多光标命令

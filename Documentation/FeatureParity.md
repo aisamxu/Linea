@@ -68,6 +68,8 @@
 | A7 | 外观 | 跟随系统浅色/深色；无主题设置 | ✅ | ☐ |
 | A8 | 文本服务 | 关闭拼写/语法/自动更正/自动替换/智能引号/自动补全；关闭字体面板 | ✅ | ☐ |
 | A9 | 缩放/偏好 | 1.0.2 无字体缩放；1.1.0 新增 ⌘+/⌘-/⌘0（10–24pt，持久化），仍无偏好设置窗口 | ✅（新增缩放） | ☐ |
+| A10 | 正文左侧留白 | 1.0.2 正文紧贴行号分隔线；1.1.0 正文左侧保留 6pt 留白，与 ruler 自身内边距一致 | ✅（新增） | ☐ |
+| A11 | 行号与正文对齐 | 1.0.2 行号在行带内居中、正文贴行顶；1.1.0 两者都以行带中心垂直居中，上下行距对称 | ✅（新增） | ☐ |
 
 ## 6. 查找与替换
 
@@ -99,6 +101,8 @@
 | M10 | 行边界 | LF/CR/CRLF/U+2028/U+2029 统一为行终止符 | ✅（新引擎统一） | ☐ |
 | M11 | 行尾光标 | 行尾光标位于行终止符之前 | ✅ | ☐ |
 | M12 | ⌥+点击 | 与 ⌘+点击一致：加/移除光标；⇧⌥+点击只追加、不移除 | ✅（新增） | ☐ |
+| M13 | 按行分发粘贴 | 1.0.2 无；1.1.0 在光标数 > 1、全部为光标且与剪贴板行数（LF/CR/CRLF）相等时，按文档位置逐行插入对应行，一次事务、不新增逻辑行；其余情况保持整段粘贴 | ✅（新增） | ☐ |
+| M14 | ⌘L 选中当前行 | 1.0.2 无菜单入口；1.1.0 Edit > Select Line（⌘L）为每个光标选中所在逻辑行内容（不含终止符），同行光标去重合并 | ✅（新增） | ☐ |
 
 ## 8. 剪贴板与右键菜单
 
@@ -184,7 +188,7 @@
 - 新引擎/布局层不得在初始化、静态变量或启动路径读写真实 `~/Library/Application Support/Linea`。
 - 保留 0700/0600 权限断言与草稿路径穿越防护测试。
 
-## 15. Phase 5 自动化覆盖状态（2026-11-17）
+## 15. Phase 5 自动化覆盖状态（2026-11-30）
 
 上表的“对拍”列用于**人工实机验收**，由发布前在 App 中逐项勾选；本节的自动化覆盖不能替代它，
 但可用于缩小人工验收范围、定位回归。
@@ -193,28 +197,32 @@
 
 | 领域 | 覆盖项 | 测试位置 |
 | --- | --- | --- |
-| 文本/行模型 | 编辑、删除、批量应用、LF/CR/CRLF/U+2028/U+2029、CJK/emoji/ZWJ/surrogate、差分与 fuzz | `Packages/LineaCore/Tests`（129 个，全部通过） |
+| 文本/行模型 | 编辑、删除、批量应用、LF/CR/CRLF/U+2028/U+2029、CJK/emoji/ZWJ/surrogate、差分与 fuzz | `Packages/LineaCore/Tests`（151 个，全部通过） |
 | 撤销/事务 | 一次动作一步、500 光标一步撤销、合并规则、冻结边界、历史上限 | `Packages/LineaCore/Tests` |
 | 选区 | clamp、重叠合并、主选区、批量映射、adjuster 10 个用例移植 | `Packages/LineaCore/Tests` |
 | 多光标命令 | M1–M3、M7–M11（词范围、取消数量上限、行边界、CR/U+2028） | `Packages/LineaCore/Tests/MultiCursorCommandsTests.swift` |
 | 多光标交互 | M4–M6、M12（⌘+点击、⇧⌃+点击、Esc、⌥+点击） | `LineaTextViewEditingTests.swift` |
+| ⌘L 选行 | M14：多光标各选所在行、同行合并、空行零长选区、菜单接线 | `LineaTextViewEditingTests.swift`、`MainMenu.swift` |
+| 按行粘贴 | M13：行分割（LF/CR/CRLF、末尾换行、空行、U+2028 不拆分）、按文档顺序配对、空行过滤、守卫条件、一次撤销、视图回退分支 | `ClipboardLineSplitterTests.swift`、`EditorEngineTests.swift`、`LineaTextViewEditingTests.swift` |
+| Shift+Enter | 行首/行中/行尾一致、CRLF/EOF/空文档、多光标分行与同行去重、一次撤销、非光标选区回退、`NSEvent` 键盘路径 | `EditorEngineTests.swift`、`LineaTextViewEditingTests.swift` |
 | 剪贴板 | C1–C3（纯文本粘贴、多选区换行连接、Cut 一个事务） | `LineaTextViewEditingTests.swift` |
 | 拖放 | T1–T5（内部移动、外部插入、文件拖入打开、统一纯文本） | `LineaTextViewDragAndDropTests.swift`（11 个）、`TextFileDropTests.swift`（6 个） |
 | 查找替换 | 匹配扫描（大小写、整词、不重叠、上限、Unicode）；查找栏交互与替换由人工验收 | `FindMatchScannerTests.swift`（9 个） |
 | 输入法 | I1、I2、I5、I6（marked text、主选区组合、提交边界、组合中 Esc/⌘Z） | `LineaTextViewInputMethodTests.swift`（15 个） |
 | 无障碍 | X1、X3（属性读取与通知） | `LineaTextViewAccessibilityTests.swift`（8 个） |
-| 布局几何 | 行高、命中测试、可见行、长行分块、行号宽度 | `CoreTextLayoutEngineTests`、`LongLineLayoutTests`、`TextGeometryTests` |
+| 布局几何 | 行高、命中测试、可见行、长行分块、行号宽度、A10–A11（左侧留白、行号与正文垂直居中） | `CoreTextLayoutEngineTests`、`LongLineLayoutTests`、`TextGeometryTests`、`LineaTextViewTests` |
 | 字号缩放 | 10–24pt 夹取、偏好持久化、布局重建、顶部行不跳变、横向保持左边缘文本列、纯颜色切换不丢缓存 | `LineaTextViewTests`、`EditorFontZoomTests` |
 | App 集成 | 初始加载、越界 clamp、两次输入两步撤销、冻结、重载清历史、视口尾部、空文档无横向滚动条、500 光标结构护栏 | `Tests/LineaTests`（已改写，待 CI 首次运行） |
 
-总计：LineaCore 129 个、LineaTextUI 136 个、App XCTest 63 个（核心/数据 28 + 窗口几何 7 + 焦点 1 + 集成 12 + 视口 7 + 性能护栏 5 + 字号缩放 3）。
+总计：LineaCore 151 个、LineaTextUI 153 个、App XCTest 63 个（核心/数据 28 + 窗口几何 7 + 焦点 1 + 集成 12 + 视口 7 + 性能护栏 5 + 字号缩放 3）。
 LineaCore/LineaTextUI 已在本机全部通过；App XCTest 因本机只有 CommandLineTools、没有 Xcode，
 无法本地执行，由 `.github/workflows/test-ci.yml` 在 macOS runner 上运行。
 
 ### 仍需人工实机验收
 
 - **窗口/标签/文件/会话**：W1–W10、F1–F7、D1–D4、S1–S5。这些逻辑未改动，但引擎切换后需确认保存、草稿、恢复、外部修改提示的实际流程；另外确认点击标签栏空白处能新建标签，且点击标签/加号不会误建。
-- **外观**：A1–A9。字体、行高、tab、行号 gutter、浅色/深色外观需要目视对比 1.0.2。
+- **外观**：A1–A11。字体、行高、tab、行号 gutter、左侧留白、行号与正文垂直居中、浅色/深色外观需要目视对比 1.0.2。
+- **⌘L、按行粘贴与 ⇧Return**：在真实键盘和剪贴板下确认 ⌘L 选行、多光标逐行粘贴、行数不匹配回退、⇧Return 行尾换行与撤销。
 - **查找栏与菜单**：P2–P3、P7–P9、C4。查找栏外观与对齐、Aa/wd 开关、S*/R→/R* 按钮、Replace All 后滚动位置与行号、右键菜单项需要目视确认。
 - **真实输入路径**：I1–I4。中文/日文/韩文输入法、候选窗定位、听写、emoji picker 必须实机操作。
 - **VoiceOver**：X1–X3。朗读、按行/字符导航、选择、撤销、查找。
@@ -235,7 +243,8 @@ LineaCore/LineaTextUI 已在本机全部通过；App XCTest 因本机只有 Comm
 | --- | --- | --- |
 | 插入 | `insertText:replacementRange:`、`insertText:` | 所有选区一次事务替换；IME 提交同样走这里 |
 | 插入 | `insertNewline:` | 插入 LF（`\n`） |
-| 插入 | `insertLineBreak:` | ⇧Return，插入 U+2028 |
+| 插入 | `insertLineBreak:` | 命令本身插入 U+2028；⇧Return 键盘路径已在 `keyDown` 中改由行尾换行处理 |
+| 插入 | ⇧Return / Shift+Enter（`keyDown` 拦截，Return 与小键盘 Enter） | 光标在逻辑行任意位置都改为在该行内容末尾插入 LF，原行不拆分；一次事务、一次撤销；有非空选区、输入法组合中或带 ⌘/⌃/⌥ 时不拦截，回退系统默认行为 |
 | 插入 | `insertParagraphSeparator:` | ⌃Return，插入 U+2029 |
 | 插入 | `insertTab:` / `insertBacktab:` | 插入 HT / U+0019（与 1.0.2 一致，不改为空格） |
 | 插入 | `insertNewlineIgnoringFieldEditor:`、`insertTabIgnoringFieldEditor:`、单双引号 ignoring substitution | 与普通插入相同 |
@@ -255,10 +264,10 @@ LineaCore/LineaTextUI 已在本机全部通过；App XCTest 因本机只有 Comm
 | 滚动 | `scrollPageUp:`/`PageDown:`/`LineUp:`/`LineDown:`/`scrollToBeginningOfDocument:`/`EndOfDocument:` | 只滚动视口，不移动光标 |
 | 滚动 | `centerSelectionInVisibleArea:` | 把主光标滚入可见区域 |
 | 选择 | `selectAll:` | 全选 |
-| 选择 | `selectWord:` / `selectLine:` / `selectParagraph:` | 双击/三击背后的命令；段落等于行 |
+| 选择 | `selectWord:` / `selectLine:` / `selectParagraph:` | 双击/三击背后的命令；段落等于行；⌘L（Select Line）对每个光标选中各自所在逻辑行内容 |
 | 选择 | `cancelOperation:` | Esc 折叠多光标为主选区；组合中不折叠 |
 | 撤销 | `undo:` / `redo:` | 直接走 `EditorEngine` 历史，不依赖 `NSUndoManager` |
-| 剪贴板 | `cut:` / `copy:` / `paste:` / `pasteAsPlainText:` | Copy 写 RTF + 纯文本；Cut = Copy + 一次删除事务；Paste 只读 `.string` |
+| 剪贴板 | `cut:` / `copy:` / `paste:` / `pasteAsPlainText:` | Copy 写 RTF + 纯文本；Cut = Copy + 一次删除事务；Paste 只读 `.string`，多光标行数匹配时按行分发 |
 | 鼠标 | `mouseDown:` / `mouseDragged:` / `mouseUp:` / `menuForEvent:` | 单击、拖拽、双击选词、三击选行、Shift 扩展、⌘+点击增减光标、⇧⌃+点击追加光标、边缘自动滚动；右键菜单与 1.0.2 一致 |
 
 ### 明确不做
@@ -277,4 +286,6 @@ LineaCore/LineaTextUI 已在本机全部通过；App XCTest 因本机只有 Comm
 
 - 真实键位要经过 `NSTextInputContext` 分发，无法在无 App 事件循环的 SPM 测试中稳定模拟；
   命令层与插入层由直接调用覆盖，真实键入在 Phase 5 App 集成时人工验收。
+- ⇧Return 由 `keyDown` 显式识别，可用 `NSEvent.keyEvent` 构造键盘事件直接覆盖；
+  其余依赖系统键位绑定的命令仍在 App 集成时人工验收。
 - 鼠标事件中的坐标换算、拖拽自动滚动同样只在控制器/人工验收覆盖，单元测试直接调用 `select(at:)`。

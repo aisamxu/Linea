@@ -10,6 +10,8 @@ enum EditorPreferences {
     static let defaultFontSize: CGFloat = 13
     /// 缩放范围：过小影响可读性，过大则单屏可见内容过少。
     static let fontSizeRange: ClosedRange<CGFloat> = 10...24
+    /// 正文与行号分隔线之间的左侧留白，与 ruler 自身内边距一致。
+    static let textInset: CGFloat = 6
 
     static var fontSize: CGFloat {
         get { fontSize(in: .standard) }
@@ -32,7 +34,10 @@ enum EditorPreferences {
     }
 
     static func theme(fontSize: CGFloat) -> TextTheme {
-        TextTheme.standard(fontSize: clamped(fontSize))
+        var theme = TextTheme.standard(fontSize: clamped(fontSize))
+        // 只由 App 层注入留白；低层默认 0，避免改变库测试的几何断言。
+        theme.textInsetX = textInset
+        return theme
     }
 
     static var theme: TextTheme {

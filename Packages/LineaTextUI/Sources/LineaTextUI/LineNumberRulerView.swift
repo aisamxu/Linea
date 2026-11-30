@@ -64,6 +64,18 @@ public final class LineNumberRulerView: NSRulerView {
         needsDisplay = true
     }
 
+    /// 行号在行带内垂直居中。
+    ///
+    /// 正文字形框中心同样位于 `lineTop + lineHeight / 2`，因此行号与
+    /// 正文共享中心线；这里只使用主题度量，不创建文本 CTLine。
+    static func lineNumberOriginY(
+        lineTop: CGFloat,
+        lineHeight: CGFloat,
+        numberHeight: CGFloat
+    ) -> CGFloat {
+        lineTop + (lineHeight - numberHeight) / 2
+    }
+
     public override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let textView,
               let context = NSGraphicsContext.current?.cgContext
@@ -116,7 +128,11 @@ public final class LineNumberRulerView: NSRulerView {
             let textSize = text.size(withAttributes: attributes)
             let lineY = layout.y(forLine: lineNumber) + relativePoint.y
             let x = bounds.width - horizontalPadding - textSize.width
-            let y = lineY + (layout.lineHeight - textSize.height) / 2
+            let y = Self.lineNumberOriginY(
+                lineTop: lineY,
+                lineHeight: layout.lineHeight,
+                numberHeight: textSize.height
+            )
             text.draw(at: NSPoint(x: x, y: y), withAttributes: attributes)
         }
 

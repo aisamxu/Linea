@@ -140,7 +140,8 @@ public final class LineaTextView:
             engine: engine,
             font: theme.font,
             tabInterval: theme.tabInterval,
-            lineHeightMultiple: theme.lineHeightMultiple
+            lineHeightMultiple: theme.lineHeightMultiple,
+            textInsetX: theme.textInsetX
         )
         self.displayedVersion = engine.version
         super.init(frame: .zero)
@@ -231,7 +232,8 @@ public final class LineaTextView:
             engine: engine,
             font: theme.font,
             tabInterval: theme.tabInterval,
-            lineHeightMultiple: theme.lineHeightMultiple
+            lineHeightMultiple: theme.lineHeightMultiple,
+            textInsetX: theme.textInsetX
         )
         newEngine.viewportWidth = viewportWidth
         // 新引擎尚未排版任何行，先按字号比例继承旧的最大行宽，
@@ -273,6 +275,7 @@ public final class LineaTextView:
                 != (CTFontCopyPostScriptName(rhs.font) as String)
             || lhs.tabInterval != rhs.tabInterval
             || lhs.lineHeightMultiple != rhs.lineHeightMultiple
+            || lhs.textInsetX != rhs.textInsetX
     }
 
     /// 把文档尺寸同步到 frame；滚动视图据此决定滚动条范围。
@@ -467,6 +470,18 @@ public final class LineaTextView:
     // MARK: - 键盘输入
 
     public override func keyDown(with event: NSEvent) {
+        // Shift+Enter / Shift+小键盘 Enter：不拆分当前行，统一在逻辑行尾换行。
+        // 只认单独按住 Shift；带 ⌘/⌃/⌥ 的组合保持系统原有行为。
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if (event.keyCode == 36 || event.keyCode == 76),
+           modifiers.contains(.shift),
+           !modifiers.contains(.command),
+           !modifiers.contains(.control),
+           !modifiers.contains(.option),
+           engine.insertNewlineAtLineEnds()
+        {
+            return
+        }
         // 普通文本走 insertText(_:replacementRange:)；命令走标准键位绑定。
         interpretKeyEvents([event])
     }
@@ -719,11 +734,13 @@ public final class LineaTextView:
     }
 
     public override func selectLine(_ sender: Any?) {
-        let line = engine.lineNumber(at: engine.primarySelection.range.location)
-        commitSelections(
-            [TextSelection(range: engine.lineContentRange(at: line))],
-            source: .command
-        )
+        // 每个光标都选中自己所在逻辑行的内容；单光标行为与旧实现一致。
+        // 同一行的多个光标会生成相同范围，由 SelectionModel 去重。
+        let ranges = engine.selections.map { selection -> TextSelection in
+            let line = engine.lineNumber(at: selection.range.location)
+            return TextSelection(range: engine.lineContentRange(at: line))
+        }
+        commitSelections(ranges, source: .command)
     }
 
     public override func selectParagraph(_ sender: Any?) {
@@ -806,15 +823,38 @@ public final class LineaTextView:
 
     /// 始终按纯文本粘贴，避免从浏览器等应用带入字体和颜色。
     @objc public func pasteAsPlainText(_ sender: Any?) {
-        guard engine.isEditable,
-              let text = NSPasteboard.general.string(forType: .string),
+        guard let text = NSPasteboard.general.string(forType: .string),
               !text.isEmpty
         else {
             return
         }
         // 粘贴前先提交组合，避免丢失 marked text 或把半成品拼进新文本。
         commitPendingInput()
-        engine.replaceSelections(with: text, origin: .paste)
+        pastePlainText(text)
+    }
+
+    /// 粘贴一段纯文本，返回是否处理。
+    ///
+    /// 多光标数量与剪贴板行数完全相等时按行分发，每个光标只插入对应一行，
+    /// 不因剪贴板换行新增逻辑行；条件不满足时保持原有整段粘贴行为。
+    @discardableResult
+    func pastePlainText(_ text: String) -> Bool {
+        guard engine.isEditable, !text.isEmpty else { return false }
+
+        let lines = ClipboardLineSplitter.split(text)
+        let selections = engine.selections
+        let canDistribute = selections.count > 1
+            && selections.allSatisfy(\.isCaret)
+            && lines.count == selections.count
+
+        if canDistribute {
+            // 即使各行都是空行、没有实际文本变更，也视为已按行处理，
+            // 不再回退成把整段文本插到每个光标的默认粘贴。
+            engine.replaceSelections(withLines: lines, origin: .paste)
+        } else {
+            engine.replaceSelections(with: text, origin: .paste)
+        }
+        return true
     }
 
     // MARK: - 菜单校验

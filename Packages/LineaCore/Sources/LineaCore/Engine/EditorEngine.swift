@@ -159,6 +159,41 @@ public final class EditorEngine {
         replaceSelections(with: text, origin: .typing)
     }
 
+    /// Shift+Enter：在每个光标所在逻辑行的行尾插入换行，不拆分当前行。
+    ///
+    /// 仅在可编辑、非输入法组合状态且所有选区都是零长度光标时生效；
+    /// 否则返回 false，由调用方回退到系统默认的换行处理（例如有选区时拆分）。
+    /// 同一行的多个光标只插入一个换行，所有插入是一次事务、一次撤销。
+    @discardableResult
+    public func insertNewlineAtLineEnds(origin: EditOrigin = .typing) -> Bool {
+        guard isEditable, !isComposing else { return false }
+
+        let selections = selectionModel.selections
+        guard selections.allSatisfy(\.isCaret) else { return false }
+
+        // 光标可能不在行尾，统一改为在该逻辑行内容末尾（CRLF 的 \r 之前）插入。
+        let lineEnds = Set(selections.map { contentEnd(at: $0.range.location) })
+            .sorted()
+
+        // 新行首位置 = 原行尾 + 本行插入的换行 + 更靠前位置已插入的换行数。
+        var newLineStarts: [Int: Int] = [:]
+        for (index, lineEnd) in lineEnds.enumerated() {
+            newLineStarts[lineEnd] = lineEnd + 1 + index
+        }
+
+        let selectionAfter = selections.map {
+            TextSelection.caret(at: newLineStarts[contentEnd(at: $0.range.location)] ?? 0)
+        }
+        let edits = lineEnds.map {
+            TextEdit(range: NSRange(location: $0, length: 0), replacement: "\n")
+        }
+        return perform(
+            edits: edits,
+            origin: origin,
+            explicitSelectionAfter: selectionAfter
+        ) != nil
+    }
+
     /// 用文本替换所有选区（键入、粘贴、剪切后的插入）。
     public func replaceSelections(
         with text: String,
@@ -177,6 +212,54 @@ public final class EditorEngine {
                 return $0.range.length < $1.range.length
             }
         perform(edits: edits, origin: origin)
+    }
+
+    /// 多光标按行分发粘贴：每个光标插入对应的一行文本。
+    ///
+    /// 仅在以下条件全部满足时生效，否则返回 nil，由调用方回退整段粘贴：
+    /// 可编辑、光标数大于 1、所有选区都是零长度光标、行数与光标数完全相等。
+    ///
+    /// 光标按文档位置升序与 `lines` 一一配对；每个编辑只插入不含行终止符
+    /// 的行内容，因此不会新增逻辑行。所有插入合并为一次事务，一次撤销即可回退。
+    @discardableResult
+    public func replaceSelections(
+        withLines lines: [String],
+        origin: EditOrigin = .paste
+    ) -> EditorChange? {
+        guard isEditable else { return nil }
+
+        let selections = selectionModel.selections
+        guard selections.count > 1,
+              selections.allSatisfy(\.isCaret),
+              lines.count == selections.count
+        else {
+            return nil
+        }
+
+        // 按文档位置升序配对；SelectionModel 已去重，正常不会出现同位置光标。
+        let sorted = selections.enumerated().sorted {
+            $0.element.range.location < $1.element.range.location
+        }
+
+        var edits: [TextEdit] = []
+        var selectionEnds = [Int](repeating: 0, count: selections.count)
+        var insertedLength = 0
+        for (rank, entry) in sorted.enumerated() {
+            let line = lines[rank]
+            let location = entry.element.range.location
+            edits.append(TextEdit(range: entry.element.range, replacement: line))
+            // 分发后的光标应停在本行文本末尾：原位置 + 前面各行已插入长度 + 本行长度。
+            selectionEnds[entry.offset] = location + insertedLength + line.utf16.count
+            insertedLength += line.utf16.count
+        }
+
+        // 按原选区顺序构造，最后一个原选区仍是主选区。
+        let selectionAfter = selectionEnds.map { TextSelection.caret(at: $0) }
+        return perform(
+            edits: edits,
+            origin: origin,
+            explicitSelectionAfter: selectionAfter
+        )
     }
 
     /// 删除所有非空选区；只有光标时不做任何事。

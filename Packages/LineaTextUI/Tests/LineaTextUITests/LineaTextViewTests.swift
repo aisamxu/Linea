@@ -133,6 +133,17 @@ struct LineaTextViewTests {
         #expect(ruler.ruleThickness > 35)
     }
 
+    @Test func lineNumberOriginCentersNumberInLineBand() {
+        let y = LineNumberRulerView.lineNumberOriginY(
+            lineTop: 40,
+            lineHeight: 20,
+            numberHeight: 12
+        )
+        #expect(y == 44)
+        // 行号与正文共享行带中心线。
+        #expect(y + 6 == 50)
+    }
+
     @Test func rulerDrawsOnlyVisibleLines() {
         let text = String(repeating: "line\n", count: 999) + "line"
         let (_, textView, ruler) = makeScrollView(text: text)
