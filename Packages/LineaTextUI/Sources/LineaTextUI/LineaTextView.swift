@@ -100,6 +100,8 @@ public final class LineaTextView:
 
     private var renderer: TextRenderer
     private var clipObservation: NSObjectProtocol?
+    /// 最近一次观察到的 clip view 高度；只有高度变化才重算文档 frame。
+    private var lastObservedViewportHeight: CGFloat = 0
     /// 绘制期间测到更长行时，延迟到下一轮事件循环扩大文档 frame。
     private var isDocumentFrameGrowthScheduled = false
     /// 上一次通知 AX 的可见首行，滚动时只在跨行时发 layoutChanged。
@@ -286,9 +288,14 @@ public final class LineaTextView:
         if window != nil, let scrollView = enclosingScrollView {
             layoutEngine.measureLines(in: scrollView.documentVisibleRect)
         }
+        // 高度至少覆盖整个视口：短文档最后一行以下的空白也属于文本视图，
+        // 鼠标点击/拖拽才能进入 mouseDown（等同于点击最后一行行尾）。
+        // 必须用 clip view 的 bounds 高度；documentVisibleRect 会被当前
+        // 偏小的 frame 裁剪，高度永远补不上去。
+        let viewportHeight = enclosingScrollView?.contentView.bounds.height ?? 0
         let newSize = NSSize(
             width: max(layoutEngine.documentWidth, layoutEngine.viewportWidth),
-            height: max(layoutEngine.documentHeight, 1)
+            height: max(layoutEngine.documentHeight, viewportHeight, 1)
         )
         guard frame.size != newSize else { return }
         setFrameSize(newSize)
@@ -443,6 +450,9 @@ public final class LineaTextView:
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         attachToScrollViewIfNeeded()
+        // 挂载后立即按视口高度补齐文档 frame，覆盖“先设 viewport、后挂
+        // scroll view”的构造顺序；短文档下方空白才能响应鼠标。
+        updateDocumentFrame()
     }
 
     public override func layout() {
@@ -941,33 +951,56 @@ public final class LineaTextView:
         // 点击别处先提交组合，等价于原生文本视图的失焦提交。
         commitPendingInput()
         let point = convert(event.locationInWindow, from: nil)
+        beginPointerInteraction(
+            at: point,
+            clickCount: event.clickCount,
+            modifiers: event.modifierFlags
+        )
+    }
+
+    /// 处理一次按下：命中、选词/折叠、以及在已有选区内按下时的待拖拽状态。
+    ///
+    /// 提取为 internal 入口，让包测试能用视图坐标复现同一套鼠标语义，
+    /// 不必依赖离屏视图下不可靠的 `convert(_:from:)` 坐标换算。
+    func beginPointerInteraction(
+        at point: CGPoint,
+        clickCount: Int,
+        modifiers: NSEvent.ModifierFlags
+    ) {
         let index = layoutEngine.index(at: point)
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = modifiers.intersection(.deviceIndependentFlagsMask)
         // Option 也用于多光标，不能当作普通单击（否则会折叠选区并启动拖拽选择）。
         let isPlainClick = !flags.contains(.command)
             && !flags.contains(.shift)
             && !flags.contains(.control)
             && !flags.contains(.option)
+        // 文档下方空白按“最后一行行尾”处理。判定必须用 documentHeight
+        // 而非 frame.height：frame 至少覆盖视口，短文档时底部大部分
+        // 都在文档范围之外。
+        let isBelowDocument = point.y >= layoutEngine.documentHeight
 
         // 无修饰键单击按在非空选区内：先保留选区，等拖动超过阈值再启动移动拖拽；
         // 若只是单击，在 mouseUp 时再折叠为光标。双击/三击不参与，保留选词/选行。
+        // 空白区按下不进入该分支，否则选区恰好以文档末尾结束时会被误判为
+        // “在选区内按下”，向上拖拽会变成移动文本而不是扩展选区。
         let primary = engine.primarySelection
         if isPlainClick,
-           event.clickCount == 1,
+           clickCount == 1,
+           !isBelowDocument,
            !primary.isCaret,
            index >= primary.range.location,
            index <= NSMaxRange(primary.range)
         {
             pendingDragSelection = primary.range
             pendingDragPoint = point
-            pendingDragClickCount = event.clickCount
+            pendingDragClickCount = clickCount
             return
         }
 
-        handleClick(at: index, clickCount: event.clickCount, modifiers: flags)
+        handleClick(at: index, clickCount: clickCount, modifiers: flags)
 
         // 只有无修饰键的单击开启拖拽选择；⌘/⇧ 点击不进入拖拽。
-        if event.clickCount == 1, isPlainClick {
+        if clickCount == 1, isPlainClick {
             isDraggingSelection = true
             dragAnchorOffset = index
             dragPoint = point
@@ -989,13 +1022,19 @@ public final class LineaTextView:
             return
         }
 
-        guard isDraggingSelection, let anchor = dragAnchorOffset else {
+        guard isDraggingSelection, dragAnchorOffset != nil else {
             super.mouseDragged(with: event)
             return
         }
+        updateSelectionDrag(to: point)
+        updateDragAutoscroll()
+    }
+
+    /// 拖拽选区更新入口；与 `mouseDragged` 共用同一套锚点扩展逻辑。
+    func updateSelectionDrag(to point: CGPoint) {
+        guard isDraggingSelection, let anchor = dragAnchorOffset else { return }
         dragPoint = point
         extendDragSelection(anchor: anchor)
-        updateDragAutoscroll()
     }
 
     public override func mouseUp(with event: NSEvent) {
@@ -2208,10 +2247,20 @@ public final class LineaTextView:
             object: clipView,
             queue: .main
         ) { [weak self] _ in
-            self?.syncViewportWidth()
-            self?.notifyAccessibilityIfVisibleLinesChanged()
+            guard let self else { return }
+            self.syncViewportWidth()
+            self.notifyAccessibilityIfVisibleLinesChanged()
+            // 滚动只改 origin、不改高度；仅当视口高度变化（窗口 resize、
+            // 滚动条出现/消失）时才重算文档 frame，避免把 measureLines
+            // 放进高频滚动路径。
+            let height = clipView.bounds.height
+            if abs(height - self.lastObservedViewportHeight) > 0.5 {
+                self.lastObservedViewportHeight = height
+                self.updateDocumentFrame()
+            }
         }
         syncViewportWidth()
+        lastObservedViewportHeight = clipView.bounds.height
         lastAccessibilityVisibleLine = currentAccessibilityVisibleLine
     }
 

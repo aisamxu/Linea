@@ -15,6 +15,11 @@ public final class LineNumberRulerView: NSRulerView {
     /// 最近一次绘制覆盖的行范围，供测试确认没有遍历全文。
     public private(set) var lastVisibleLineRange: Range<Int> = 1..<1
 
+    /// 滚动引起的标脏次数，供测试确认 AppKit 回归 workaround 已接线。
+    private(set) var scrollRedrawCount = 0
+
+    private var clipBoundsObservation: NSObjectProtocol?
+
     public init(scrollView: NSScrollView, textView: LineaTextView) {
         self.textView = textView
         super.init(scrollView: scrollView, orientation: .verticalRuler)
@@ -31,12 +36,37 @@ public final class LineNumberRulerView: NSRulerView {
         wantsLayer = true
         layer?.masksToBounds = true
 
+        observeClipViewBounds(of: scrollView)
         refresh()
     }
 
     @available(*, unavailable)
     required init(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    deinit {
+        if let clipBoundsObservation {
+            NotificationCenter.default.removeObserver(clipBoundsObservation)
+        }
+    }
+
+    /// macOS 12.2 起 NSRulerView 在垂直滚动时不再自动调用
+    /// `drawHashMarksAndLabels(in:)`（Apple 反馈 FB10026850），
+    /// 行号会停留在滚动前的内容。监听 clip view 的 bounds 变化主动标脏，
+    /// 用一次轻量重绘补回系统本应完成的工作。
+    private func observeClipViewBounds(of scrollView: NSScrollView) {
+        let clipView = scrollView.contentView
+        clipView.postsBoundsChangedNotifications = true
+        clipBoundsObservation = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clipView,
+            queue: nil
+        ) { [weak self] _ in
+            // 只标脏，不排版、不测量：绘制时仍只遍历可见行。
+            self?.needsDisplay = true
+            self?.scrollRedrawCount += 1
+        }
     }
 
     public override var isFlipped: Bool { true }
@@ -103,14 +133,18 @@ public final class LineNumberRulerView: NSRulerView {
 
         // 文档坐标 -> ruler 坐标。滚动后 textView 原点位于 ruler 可见区域上方。
         let relativePoint = convert(NSPoint.zero, from: textView)
-        // 视图尚未进入窗口时 visibleRect 可能为空，依次退回 clip view 和文档
-        // bounds，保证首帧和离屏绘制也能得到正确行范围。
-        let clipBounds = scrollView?.contentView.bounds ?? .zero
+        // documentVisibleRect 是文档视图坐标中的可见区域，滚动后仍然正确；
+        // clip view 的 bounds 是自身坐标，滚动偏移非零时不能当文档坐标用。
+        // 视图尚未进入窗口/布局时依次退回 textView.visibleRect 和 bounds，
+        // 保证首帧和离屏绘制也能得到正确行范围。
         let visibleRect: CGRect
-        if !textView.visibleRect.isEmpty {
+        if let documentVisible = scrollView?.documentVisibleRect,
+           documentVisible.width > 0,
+           documentVisible.height > 0
+        {
+            visibleRect = documentVisible
+        } else if !textView.visibleRect.isEmpty {
             visibleRect = textView.visibleRect
-        } else if clipBounds.width > 0, clipBounds.height > 0 {
-            visibleRect = clipBounds
         } else {
             visibleRect = textView.bounds
         }

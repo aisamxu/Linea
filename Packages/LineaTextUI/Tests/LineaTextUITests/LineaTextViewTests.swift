@@ -113,10 +113,121 @@ struct LineaTextViewTests {
     }
 
     @Test func emptyDocumentCreatesOneLineRuler() {
-        let (_, textView, ruler) = makeScrollView(text: "")
+        let (scrollView, textView, ruler) = makeScrollView(text: "")
         #expect(textView.layoutEngine.lineCount == 1)
-        #expect(textView.frame.height == textView.layoutEngine.lineHeight)
+        // 短文档 frame 至少覆盖视口，最后一行以下的空白才能响应鼠标。
+        #expect(
+            textView.frame.height
+                == max(
+                    textView.layoutEngine.documentHeight,
+                    scrollView.contentView.bounds.height
+                )
+        )
         #expect(ruler.ruleThickness >= 35)
+    }
+
+    @Test func documentFrameFillsViewportForShortDocument() {
+        let (scrollView, textView, _) = makeScrollView(text: "one\ntwo")
+        let layout = textView.layoutEngine
+        #expect(layout.documentHeight < scrollView.contentView.bounds.height)
+        #expect(textView.frame.height == scrollView.contentView.bounds.height)
+
+        // 文档下方空白点必须落在文本视图 frame 内，鼠标事件才能命中。
+        let blank = CGPoint(x: 0, y: layout.documentHeight + 20)
+        #expect(textView.frame.contains(blank))
+    }
+
+    // MARK: - 文档下方空白区的指针行为
+
+    @Test func clickBelowDocumentPlacesCaretAtEndAndTypingAppends() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo")
+        let blank = CGPoint(
+            x: 0,
+            y: textView.layoutEngine.documentHeight + 20
+        )
+
+        textView.beginPointerInteraction(at: blank, clickCount: 1, modifiers: [])
+
+        #expect(textView.engine.selections == [.caret(at: textView.engine.length)])
+
+        textView.insertText(
+            "!",
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        #expect(textView.engine.text == "one\ntwo!")
+    }
+
+    @Test func blankAreaDragUpwardsSelectsFromDocumentEnd() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo\nthree")
+        let layout = textView.layoutEngine
+        let blank = CGPoint(x: 0, y: layout.documentHeight + 20)
+
+        textView.beginPointerInteraction(at: blank, clickCount: 1, modifiers: [])
+        #expect(textView.engine.primarySelection == .caret(at: textView.engine.length))
+
+        // 拖到第二行行带中心：以文档末尾为锚点向上选中。
+        let target = CGPoint(x: 0, y: layout.lineHeight * 1.5)
+        textView.updateSelectionDrag(to: target)
+
+        let targetIndex = layout.index(at: target)
+        #expect(
+            textView.engine.primarySelection.range
+                == NSRange(
+                    location: targetIndex,
+                    length: textView.engine.length - targetIndex
+                )
+        )
+
+        // 松开后选区保持。
+        let selectionBeforeMouseUp = textView.engine.primarySelection
+        if let event = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 0
+        ) {
+            textView.mouseUp(with: event)
+        }
+        #expect(textView.engine.primarySelection == selectionBeforeMouseUp)
+    }
+
+    @Test func blankAreaDragDownwardsKeepsCaretAtDocumentEnd() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo")
+        let layout = textView.layoutEngine
+
+        textView.beginPointerInteraction(
+            at: CGPoint(x: 0, y: layout.documentHeight + 20),
+            clickCount: 1,
+            modifiers: []
+        )
+        textView.updateSelectionDrag(
+            to: CGPoint(x: 0, y: layout.documentHeight + 80)
+        )
+
+        #expect(textView.engine.primarySelection.isCaret)
+        #expect(textView.engine.primarySelection.range.location == textView.engine.length)
+    }
+
+    @Test func blankAreaPressDoesNotStartTextMoveWhenSelectionEndsAtEnd() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo")
+        let fullRange = NSRange(location: 0, length: textView.engine.length)
+        textView.selections = [TextSelection(range: fullRange)]
+
+        textView.beginPointerInteraction(
+            at: CGPoint(x: 0, y: textView.layoutEngine.documentHeight + 20),
+            clickCount: 1,
+            modifiers: []
+        )
+
+        // 空白区按下应折叠为末尾光标，而不是进入“拖拽移动文本”分支。
+        #expect(textView.selections.count == 1)
+        #expect(textView.selections[0].isCaret)
+        #expect(textView.selections[0].range.location == textView.engine.length)
     }
 
     // MARK: - 行号 ruler
@@ -165,6 +276,58 @@ struct LineaTextViewTests {
         #expect(ruler.lastVisibleLineRange.count <= 20)
         // 行号只需要固定行高几何，不应为了画数字创建 CTLine。
         #expect(textView.layoutEngine.layoutCount == 0)
+    }
+
+    @Test func rulerEnablesClipViewBoundsNotificationsAndInvalidatesOnScroll() {
+        let (scrollView, _, ruler) = makeScrollView(text: "one\ntwo")
+        // macOS 12.2+ 滚动不会自动重绘 ruler；必须由自身观察并标脏。
+        #expect(scrollView.contentView.postsBoundsChangedNotifications)
+
+        let before = ruler.scrollRedrawCount
+        NotificationCenter.default.post(
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+        // 第一次通知可能连带触发视口同步，记录稳定后的基线。
+        let afterFirst = ruler.scrollRedrawCount
+        #expect(afterFirst > before)
+
+        NotificationCenter.default.post(
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+        // 无窗口视图的 needsDisplay 不会保留，用回调计数验证接线。
+        #expect(ruler.scrollRedrawCount == afterFirst + 1)
+    }
+
+    @Test func rulerDrawsScrolledVisibleLines() {
+        let text = String(repeating: "line\n", count: 999) + "line"
+        let (scrollView, textView, ruler) = makeScrollView(text: text)
+        scrollView.contentView.scroll(
+            to: CGPoint(x: 0, y: textView.layoutEngine.y(forLine: 401))
+        )
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+
+        guard let context = makeBitmapContext() else {
+            Issue.record("无法创建位图 context")
+            return
+        }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(
+            cgContext: context,
+            flipped: true
+        )
+
+        ruler.drawHashMarksAndLabels(in: ruler.bounds)
+
+        // 可见行必须跟随文档坐标的可见区域，而不是从第 1 行算起。
+        let expected = textView.layoutEngine.lines(
+            in: scrollView.documentVisibleRect
+        )
+        #expect(!expected.isEmpty)
+        #expect(ruler.lastVisibleLineRange == expected)
+        #expect(ruler.lastVisibleLineRange.lowerBound == 401)
     }
 
     @Test func rulerClipsOversizedDirtyRectToItsBounds() {
@@ -348,6 +511,60 @@ struct LineaTextViewTests {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         textView.draw(textView.bounds)
         return rep
+    }
+
+    @Test func newlineSelectionPaintsSelectionColor() {
+        let (_, textView, _) = makeScrollView(text: "alpha\nbeta")
+        var custom = theme
+        custom.background = .white
+        custom.text = .black
+        custom.selection = .systemRed
+        textView.theme = custom
+
+        let range = NSRange(location: 5, length: 1)
+        textView.selections = [TextSelection(range: range)]
+        textView.isCaretVisible = false
+
+        guard let rep = render(textView) else {
+            Issue.record("无法渲染换行选区位图")
+            return
+        }
+        guard let bar = textView.layoutEngine.rects(for: range).first else {
+            Issue.record("缺少换行条带矩形")
+            return
+        }
+
+        let color = rep.colorAt(x: Int(bar.midX), y: Int(bar.midY))
+        #expect((color?.redComponent ?? 0) > 0.8)
+        #expect((color?.greenComponent ?? 1) < 0.4)
+    }
+
+    @Test func emptyLineSelectionPaintsSelectionColor() {
+        let (_, textView, _) = makeScrollView(text: "a\n\nb")
+        var custom = theme
+        custom.background = .white
+        custom.text = .black
+        custom.selection = .systemRed
+        textView.theme = custom
+
+        let range = NSRange(location: 2, length: 1)
+        textView.selections = [TextSelection(range: range)]
+        textView.isCaretVisible = false
+
+        guard let rep = render(textView) else {
+            Issue.record("无法渲染空行选区位图")
+            return
+        }
+        guard let bar = textView.layoutEngine.rects(for: range).first else {
+            Issue.record("缺少空行条带矩形")
+            return
+        }
+
+        // 空行条带位于行首，纵向覆盖整行。
+        #expect(bar.minX == textView.layoutEngine.textInsetX)
+        let color = rep.colorAt(x: Int(bar.midX), y: Int(bar.midY))
+        #expect((color?.redComponent ?? 0) > 0.8)
+        #expect((color?.greenComponent ?? 1) < 0.4)
     }
 
     @Test func everySelectionDrawsItsOwnCaret() {
