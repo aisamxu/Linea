@@ -278,6 +278,58 @@ struct LineaTextViewTests {
         #expect(textView.layoutEngine.layoutCount == 0)
     }
 
+    @Test func rulerEnablesClipViewBoundsNotificationsAndInvalidatesOnScroll() {
+        let (scrollView, _, ruler) = makeScrollView(text: "one\ntwo")
+        // macOS 12.2+ 滚动不会自动重绘 ruler；必须由自身观察并标脏。
+        #expect(scrollView.contentView.postsBoundsChangedNotifications)
+
+        let before = ruler.scrollRedrawCount
+        NotificationCenter.default.post(
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+        // 第一次通知可能连带触发视口同步，记录稳定后的基线。
+        let afterFirst = ruler.scrollRedrawCount
+        #expect(afterFirst > before)
+
+        NotificationCenter.default.post(
+            name: NSView.boundsDidChangeNotification,
+            object: scrollView.contentView
+        )
+        // 无窗口视图的 needsDisplay 不会保留，用回调计数验证接线。
+        #expect(ruler.scrollRedrawCount == afterFirst + 1)
+    }
+
+    @Test func rulerDrawsScrolledVisibleLines() {
+        let text = String(repeating: "line\n", count: 999) + "line"
+        let (scrollView, textView, ruler) = makeScrollView(text: text)
+        scrollView.contentView.scroll(
+            to: CGPoint(x: 0, y: textView.layoutEngine.y(forLine: 401))
+        )
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+
+        guard let context = makeBitmapContext() else {
+            Issue.record("无法创建位图 context")
+            return
+        }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(
+            cgContext: context,
+            flipped: true
+        )
+
+        ruler.drawHashMarksAndLabels(in: ruler.bounds)
+
+        // 可见行必须跟随文档坐标的可见区域，而不是从第 1 行算起。
+        let expected = textView.layoutEngine.lines(
+            in: scrollView.documentVisibleRect
+        )
+        #expect(!expected.isEmpty)
+        #expect(ruler.lastVisibleLineRange == expected)
+        #expect(ruler.lastVisibleLineRange.lowerBound == 401)
+    }
+
     @Test func rulerClipsOversizedDirtyRectToItsBounds() {
         let (_, _, ruler) = makeScrollView(text: "a\nb")
         guard let context = makeBitmapContext(width: 900, height: 600) else {
