@@ -469,6 +469,12 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
     }
 
     public func index(at point: CGPoint) -> Int {
+        // 文档末尾以下（含边界）统一回落到文档末尾：空白区点击/拖拽
+        // 等同于点击最后一行行尾。当前无软折行，最后视觉行末尾
+        // 就是 engine.length；提前返回也避免为空白区做一次排版。
+        if point.y >= documentHeight {
+            return engine.length
+        }
         let lineNumber = lineNumber(atY: point.y)
         let textLine = layoutLine(number: lineNumber)
         // 文档 x 先去掉左侧留白，再换算成行内偏移。

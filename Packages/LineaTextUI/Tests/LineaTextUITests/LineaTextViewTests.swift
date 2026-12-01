@@ -113,10 +113,121 @@ struct LineaTextViewTests {
     }
 
     @Test func emptyDocumentCreatesOneLineRuler() {
-        let (_, textView, ruler) = makeScrollView(text: "")
+        let (scrollView, textView, ruler) = makeScrollView(text: "")
         #expect(textView.layoutEngine.lineCount == 1)
-        #expect(textView.frame.height == textView.layoutEngine.lineHeight)
+        // 短文档 frame 至少覆盖视口，最后一行以下的空白才能响应鼠标。
+        #expect(
+            textView.frame.height
+                == max(
+                    textView.layoutEngine.documentHeight,
+                    scrollView.contentView.bounds.height
+                )
+        )
         #expect(ruler.ruleThickness >= 35)
+    }
+
+    @Test func documentFrameFillsViewportForShortDocument() {
+        let (scrollView, textView, _) = makeScrollView(text: "one\ntwo")
+        let layout = textView.layoutEngine
+        #expect(layout.documentHeight < scrollView.contentView.bounds.height)
+        #expect(textView.frame.height == scrollView.contentView.bounds.height)
+
+        // 文档下方空白点必须落在文本视图 frame 内，鼠标事件才能命中。
+        let blank = CGPoint(x: 0, y: layout.documentHeight + 20)
+        #expect(textView.frame.contains(blank))
+    }
+
+    // MARK: - 文档下方空白区的指针行为
+
+    @Test func clickBelowDocumentPlacesCaretAtEndAndTypingAppends() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo")
+        let blank = CGPoint(
+            x: 0,
+            y: textView.layoutEngine.documentHeight + 20
+        )
+
+        textView.beginPointerInteraction(at: blank, clickCount: 1, modifiers: [])
+
+        #expect(textView.engine.selections == [.caret(at: textView.engine.length)])
+
+        textView.insertText(
+            "!",
+            replacementRange: NSRange(location: NSNotFound, length: 0)
+        )
+        #expect(textView.engine.text == "one\ntwo!")
+    }
+
+    @Test func blankAreaDragUpwardsSelectsFromDocumentEnd() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo\nthree")
+        let layout = textView.layoutEngine
+        let blank = CGPoint(x: 0, y: layout.documentHeight + 20)
+
+        textView.beginPointerInteraction(at: blank, clickCount: 1, modifiers: [])
+        #expect(textView.engine.primarySelection == .caret(at: textView.engine.length))
+
+        // 拖到第二行行带中心：以文档末尾为锚点向上选中。
+        let target = CGPoint(x: 0, y: layout.lineHeight * 1.5)
+        textView.updateSelectionDrag(to: target)
+
+        let targetIndex = layout.index(at: target)
+        #expect(
+            textView.engine.primarySelection.range
+                == NSRange(
+                    location: targetIndex,
+                    length: textView.engine.length - targetIndex
+                )
+        )
+
+        // 松开后选区保持。
+        let selectionBeforeMouseUp = textView.engine.primarySelection
+        if let event = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: 0
+        ) {
+            textView.mouseUp(with: event)
+        }
+        #expect(textView.engine.primarySelection == selectionBeforeMouseUp)
+    }
+
+    @Test func blankAreaDragDownwardsKeepsCaretAtDocumentEnd() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo")
+        let layout = textView.layoutEngine
+
+        textView.beginPointerInteraction(
+            at: CGPoint(x: 0, y: layout.documentHeight + 20),
+            clickCount: 1,
+            modifiers: []
+        )
+        textView.updateSelectionDrag(
+            to: CGPoint(x: 0, y: layout.documentHeight + 80)
+        )
+
+        #expect(textView.engine.primarySelection.isCaret)
+        #expect(textView.engine.primarySelection.range.location == textView.engine.length)
+    }
+
+    @Test func blankAreaPressDoesNotStartTextMoveWhenSelectionEndsAtEnd() {
+        let (_, textView, _) = makeScrollView(text: "one\ntwo")
+        let fullRange = NSRange(location: 0, length: textView.engine.length)
+        textView.selections = [TextSelection(range: fullRange)]
+
+        textView.beginPointerInteraction(
+            at: CGPoint(x: 0, y: textView.layoutEngine.documentHeight + 20),
+            clickCount: 1,
+            modifiers: []
+        )
+
+        // 空白区按下应折叠为末尾光标，而不是进入“拖拽移动文本”分支。
+        #expect(textView.selections.count == 1)
+        #expect(textView.selections[0].isCaret)
+        #expect(textView.selections[0].range.location == textView.engine.length)
     }
 
     // MARK: - 行号 ruler

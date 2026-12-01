@@ -209,7 +209,34 @@ struct CoreTextLayoutEngineTests {
         #expect(layout.index(at: CGPoint(x: 0, y: layout.lineHeight + 1)) == 6)
         #expect(layout.index(at: CGPoint(x: 10_000, y: layout.lineHeight + 1)) == 10)
         #expect(layout.index(at: CGPoint(x: 0, y: layout.lineHeight * 2)) == 11)
+        // 文档下方（含边界）统一回落到文档末尾，与 x 无关。
+        #expect(layout.index(at: CGPoint(x: 0, y: 10_000)) == 16)
+        #expect(layout.index(at: CGPoint(x: 10_000, y: 10_000)) == 16)
+        #expect(layout.index(at: CGPoint(x: 0, y: layout.documentHeight)) == 16)
+        // 最后一行内部仍按列定位。
+        #expect(
+            layout.index(
+                at: CGPoint(x: 0, y: layout.documentHeight - 0.5)
+            ) == 11
+        )
+    }
+
+    @Test func hitTestingBelowTrailingNewlineReturnsDocumentEnd() {
+        let layout = makeLayout("alpha\nbeta\n")
+        // 末尾换行符构成一个空行，文档末尾（11）就是它的行首。
         #expect(layout.index(at: CGPoint(x: 0, y: 10_000)) == 11)
+        #expect(
+            layout.index(
+                at: CGPoint(x: 500, y: layout.documentHeight - 0.5)
+            ) == 11
+        )
+    }
+
+    @Test func emptyDocumentHitTestingBelowContentReturnsEnd() {
+        let layout = makeLayout("")
+        #expect(layout.index(at: CGPoint(x: 0, y: 0)) == 0)
+        #expect(layout.index(at: CGPoint(x: 0, y: layout.lineHeight)) == 0)
+        #expect(layout.index(at: CGPoint(x: 100, y: 10_000)) == 0)
     }
 
     @Test func emptyLineHitTesting() {

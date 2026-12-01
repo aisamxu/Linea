@@ -31,12 +31,13 @@ public protocol TextLayoutEngine: AnyObject {
     func localOffset(forLine line: Int, atX x: CGFloat) -> Int
 
     /// 与 range 相交的逐行矩形，用于选区绘制。
+    /// 行内容用常规水平矩形；被选中的行终止符/空行用满行高窄条表示。
     func rects(for range: NSRange) -> [CGRect]
     /// 只计算与指定可见行范围相交的矩形，避免全选时遍历整个文档。
     func rects(for range: NSRange, intersectingLines lineRange: Range<Int>) -> [CGRect]
     /// 插入点矩形（零宽 range 也会返回一个光标矩形）。
     func caretRect(for offset: Int) -> CGRect
-    /// 点所在最接近的文本偏移。
+    /// 点所在最接近的文本偏移；y 超出文档高度时返回文档末尾。
     func index(at point: CGPoint) -> Int
     /// 垂直移动的目标偏移，尽量保持 x 对应的列。
     func verticalDestination(from offset: Int, toY y: CGFloat, x: CGFloat) -> Int
