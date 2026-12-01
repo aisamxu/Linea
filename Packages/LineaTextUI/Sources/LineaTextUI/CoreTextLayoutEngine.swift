@@ -14,6 +14,11 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
     public let lineHeight: CGFloat
     /// 正文左侧留白；所有对外绝对 x 都包含该偏移。
     public let textInsetX: CGFloat
+    /// 选中空行/行终止符时绘制的高亮条宽度。
+    ///
+    /// 约为半个等宽字符、最小 4pt：窄条既能表达“这里有一个换行符”，
+    /// 又不会像整块背景那样与真实文本选区混淆。
+    public let lineBreakHighlightWidth: CGFloat
 
     public var documentHeight: CGFloat {
         CGFloat(lineCount) * lineHeight
@@ -64,7 +69,9 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
         )
         let interval = max(tabInterval, 0.1)
         self.tabInterval = interval
-        self.baseAdvance = Self.monospaceAdvance(font: font)
+        let advance = Self.monospaceAdvance(font: font)
+        self.baseAdvance = advance
+        self.lineBreakHighlightWidth = max(4, advance * 0.5)
 
         var defaultTabInterval = interval
         // CTParagraphStyleSetting 只保存指针直到 CTParagraphStyleCreate 返回，
@@ -427,26 +434,49 @@ public final class CoreTextLayoutEngine: TextLayoutEngine {
         guard firstLine <= lastLine else { return [] }
 
         var rects: [CGRect] = []
-        rects.reserveCapacity(lastLine - firstLine + 1)
+        // 每行最多产生内容矩形 + 行终止符条带两个矩形。
+        rects.reserveCapacity((lastLine - firstLine + 1) * 2)
         for lineNumber in firstLine...lastLine {
             let textLine = layoutLine(number: lineNumber)
             let contentStart = textLine.contentRange.location
             let contentEnd = contentStart + textLine.contentRange.length
             let start = max(range.location, contentStart)
             let lineEnd = min(end, contentEnd)
-            guard lineEnd > start else { continue }
 
-            let x1 = x(forLine: lineNumber, localOffset: start - contentStart)
-            let x2 = x(forLine: lineNumber, localOffset: lineEnd - contentStart)
-            guard x2 >= x1 else { continue }
-            rects.append(
-                CGRect(
-                    x: x1 + textInsetX,
-                    y: y(forLine: lineNumber),
-                    width: x2 - x1,
-                    height: lineHeight
+            // 选区与行内容相交：常规文本高亮矩形。
+            if lineEnd > start {
+                let x1 = x(forLine: lineNumber, localOffset: start - contentStart)
+                let x2 = x(forLine: lineNumber, localOffset: lineEnd - contentStart)
+                if x2 >= x1 {
+                    rects.append(
+                        CGRect(
+                            x: x1 + textInsetX,
+                            y: y(forLine: lineNumber),
+                            width: x2 - x1,
+                            height: lineHeight
+                        )
+                    )
+                }
+            }
+
+            // 选区越过内容末尾、覆盖行终止符：补一条满行高窄条。
+            // 空行 contentEnd 等于行首，条带自然落在行首；CRLF 按
+            // lineRange 整体判断，只画一条。最后一行没有终止符时不追加。
+            let terminatorEnd = textLine.lineRange.location
+                + textLine.lineRange.length
+            if terminatorEnd > contentEnd,
+               end > contentEnd,
+               range.location < terminatorEnd
+            {
+                rects.append(
+                    CGRect(
+                        x: textLine.width + textInsetX,
+                        y: y(forLine: lineNumber),
+                        width: lineBreakHighlightWidth,
+                        height: lineHeight
+                    )
                 )
-            )
+            }
         }
         return rects
     }

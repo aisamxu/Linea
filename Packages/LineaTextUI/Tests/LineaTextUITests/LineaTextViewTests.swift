@@ -461,6 +461,60 @@ struct LineaTextViewTests {
         return rep
     }
 
+    @Test func newlineSelectionPaintsSelectionColor() {
+        let (_, textView, _) = makeScrollView(text: "alpha\nbeta")
+        var custom = theme
+        custom.background = .white
+        custom.text = .black
+        custom.selection = .systemRed
+        textView.theme = custom
+
+        let range = NSRange(location: 5, length: 1)
+        textView.selections = [TextSelection(range: range)]
+        textView.isCaretVisible = false
+
+        guard let rep = render(textView) else {
+            Issue.record("无法渲染换行选区位图")
+            return
+        }
+        guard let bar = textView.layoutEngine.rects(for: range).first else {
+            Issue.record("缺少换行条带矩形")
+            return
+        }
+
+        let color = rep.colorAt(x: Int(bar.midX), y: Int(bar.midY))
+        #expect((color?.redComponent ?? 0) > 0.8)
+        #expect((color?.greenComponent ?? 1) < 0.4)
+    }
+
+    @Test func emptyLineSelectionPaintsSelectionColor() {
+        let (_, textView, _) = makeScrollView(text: "a\n\nb")
+        var custom = theme
+        custom.background = .white
+        custom.text = .black
+        custom.selection = .systemRed
+        textView.theme = custom
+
+        let range = NSRange(location: 2, length: 1)
+        textView.selections = [TextSelection(range: range)]
+        textView.isCaretVisible = false
+
+        guard let rep = render(textView) else {
+            Issue.record("无法渲染空行选区位图")
+            return
+        }
+        guard let bar = textView.layoutEngine.rects(for: range).first else {
+            Issue.record("缺少空行条带矩形")
+            return
+        }
+
+        // 空行条带位于行首，纵向覆盖整行。
+        #expect(bar.minX == textView.layoutEngine.textInsetX)
+        let color = rep.colorAt(x: Int(bar.midX), y: Int(bar.midY))
+        #expect((color?.redComponent ?? 0) > 0.8)
+        #expect((color?.greenComponent ?? 1) < 0.4)
+    }
+
     @Test func everySelectionDrawsItsOwnCaret() {
         let (_, textView, _) = makeScrollView(text: "\n\n\n")
         var custom = theme

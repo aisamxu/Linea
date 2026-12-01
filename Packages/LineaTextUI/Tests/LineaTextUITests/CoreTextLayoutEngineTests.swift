@@ -154,15 +154,80 @@ struct CoreTextLayoutEngineTests {
     @Test func selectionRectsAcrossLines() {
         let layout = makeLayout("alpha\nbeta\ngamma")
         let rects = layout.rects(for: NSRange(location: 3, length: 4))
-        #expect(rects.count == 2)
-        #expect(rects[0].minY == 0)
-        #expect(rects[1].minY == layout.lineHeight)
+        // 第一行：内容矩形 + 换行符条带；第二行：内容矩形。
+        #expect(rects.count == 3)
+        #expect(rects.filter { $0.minY == 0 }.count == 2)
+        #expect(rects.filter { $0.minY == layout.lineHeight }.count == 1)
         #expect(rects.allSatisfy { $0.width > 0 })
     }
 
-    @Test func selectionOnlyNewlineProducesNoRect() {
+    @Test func selectionOnlyNewlineProducesHighlightBar() {
         let layout = makeLayout("alpha\nbeta")
-        #expect(layout.rects(for: NSRange(location: 5, length: 1)).isEmpty)
+        let lineWidth = layout.layoutLine(number: 1).width
+        let rects = layout.rects(for: NSRange(location: 5, length: 1))
+        #expect(rects.count == 1)
+        guard let bar = rects.first else { return }
+        #expect(bar.minY == 0)
+        #expect(bar.height == layout.lineHeight)
+        #expect(abs(bar.minX - lineWidth) < 0.5)
+        #expect(bar.width == layout.lineBreakHighlightWidth)
+    }
+
+    @Test func selectionEndingAtContentEndProducesNoBar() {
+        let layout = makeLayout("alpha\nbeta")
+        let rects = layout.rects(for: NSRange(location: 0, length: 5))
+        #expect(rects.count == 1)
+        #expect(rects[0].width > 0)
+    }
+
+    @Test func emptyLineSelectionProducesBarAtLineStart() {
+        let layout = makeLayout("a\n\nb")
+        let rects = layout.rects(for: NSRange(location: 2, length: 1))
+        #expect(rects.count == 1)
+        guard let bar = rects.first else { return }
+        #expect(bar.minY == layout.lineHeight)
+        #expect(bar.minX == layout.textInsetX)
+        #expect(bar.width == layout.lineBreakHighlightWidth)
+        #expect(bar.height == layout.lineHeight)
+    }
+
+    @Test func newlineBarHonorsTextInset() {
+        let layout = makeLayout("alpha\nbeta", textInsetX: 6)
+        let lineWidth = layout.layoutLine(number: 1).width
+        let rects = layout.rects(for: NSRange(location: 5, length: 1))
+        #expect(rects.count == 1)
+        #expect(abs((rects.first?.minX ?? 0) - (6 + lineWidth)) < 0.5)
+    }
+
+    @Test func crlfSelectionProducesSingleBar() {
+        let layout = makeLayout("a\r\nb")
+        // 分别选中 CR、LF、整个 CRLF，都只应产生一条条带。
+        for range in [
+            NSRange(location: 1, length: 1),
+            NSRange(location: 2, length: 1),
+            NSRange(location: 1, length: 2),
+        ] {
+            let rects = layout.rects(for: range)
+            #expect(rects.count == 1, "range \(range) 的条带数量错误")
+            #expect(rects.first?.minY == 0)
+        }
+    }
+
+    @Test func crossLineSelectionIncludesEmptyLineBar() {
+        let layout = makeLayout("a\n\nb")
+        let rects = layout.rects(for: NSRange(location: 1, length: 4))
+        // 两个空行终止符各一条条带，最后一行内容一个矩形。
+        #expect(rects.count == 3)
+        #expect(rects.filter { $0.minY == 0 }.count == 1)
+        #expect(rects.filter { $0.minY == layout.lineHeight }.count == 1)
+        #expect(rects.filter { $0.minY == layout.lineHeight * 2 }.count == 1)
+    }
+
+    @Test func lastLineWithoutTerminatorProducesNoBar() {
+        let layout = makeLayout("alpha\nbeta")
+        let rects = layout.rects(for: NSRange(location: 6, length: 4))
+        #expect(rects.count == 1)
+        #expect(rects[0].minY == layout.lineHeight)
     }
 
     @Test func selectionRectsAreClippedToValidText() {
