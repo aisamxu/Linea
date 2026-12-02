@@ -14,9 +14,33 @@ struct TextFileDropTests {
     @Test func acceptsCommonTextExtensions() {
         let extensions = [
             "txt", "text", "log", "md", "markdown",
-            "json", "csv", "sh", "swift", "yaml",
+            "json", "jsonc", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf",
+            "csv", "tsv",
+            "sh", "bash", "zsh", "py", "rb", "php", "pl", "lua",
+            "js", "mjs", "ts", "tsx", "css", "html",
+            "c", "h", "cpp", "hpp", "cs", "java", "kt", "go", "rs", "swift",
+            "sql", "proto", "cmake",
         ]
         for ext in extensions {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
+            #expect(TextFileDrop.isTextFile(url), "应接受 .\(ext)")
+        }
+    }
+
+    @Test func acceptsUppercaseExtensions() {
+        // 扩展名大小写不影响判定（例如 Xcode 偶尔生成 .JSON/.MD）。
+        let extensions = ["JSON", "XML", "MD", "PY", "PHP", "SH"]
+        for ext in extensions {
+            let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
+            #expect(TextFileDrop.isTextFile(url), "应接受 .\(ext)")
+        }
+    }
+
+    @Test func acceptsTypesWhoseSystemUTIIsNotText() {
+        // .ts 在系统里可能被登记为 MPEG 视频；按常见源码扩展名仍应放行。
+        #expect(TextFileDrop.isTextFile(URL(fileURLWithPath: "/tmp/sample.ts")))
+        // .go/.rs/.toml 等在不同系统上可能只有动态 UTI，也应放行。
+        for ext in ["go", "rs", "toml"] {
             let url = URL(fileURLWithPath: "/tmp/sample.\(ext)")
             #expect(TextFileDrop.isTextFile(url), "应接受 .\(ext)")
         }
