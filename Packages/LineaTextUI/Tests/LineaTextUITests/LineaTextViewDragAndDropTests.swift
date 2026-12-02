@@ -98,6 +98,31 @@ struct LineaTextViewDragAndDropTests {
         #expect(view.engine.history.undoCount == 0)
     }
 
+    @Test func fileURLDropOpensCommonTextAndCodeFiles() {
+        // json/xml/py/php/sh 等常见文本与源码文件都应作为文件打开，
+        // 而不是被拒绝或当作正文插入。
+        let extensions = ["json", "xml", "md", "py", "php", "sh"]
+        for ext in extensions {
+            let view = makeView("abc")
+            var opened: [URL] = []
+            view.onOpenFileURLs = { opened = $0 }
+            let url = URL(fileURLWithPath: "/tmp/linea-drop.\(ext)")
+            let info = makeDraggingInfo(
+                "",
+                at: point(for: 1, in: view),
+                types: [.fileURL],
+                fileURL: url
+            )
+
+            #expect(view.draggingEntered(info) == .copy, "应接受 .\(ext)")
+            #expect(view.prepareForDragOperation(info), "应接受 .\(ext)")
+            #expect(view.performDragOperation(info), "应打开 .\(ext)")
+            #expect(opened.map(\.lastPathComponent) == ["linea-drop.\(ext)"])
+            #expect(view.engine.text == "abc")
+            #expect(view.engine.history.undoCount == 0)
+        }
+    }
+
     @Test func fileURLDropWithoutHandlerIsRejected() {
         let view = makeView("abc")
         let info = makeDraggingInfo(

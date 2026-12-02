@@ -49,7 +49,8 @@ public final class LineaTextView:
     public var isCaretVisible = false {
         didSet {
             guard isCaretVisible != oldValue else { return }
-            needsDisplay = true
+            // 只重绘光标所在矩形，避免每 0.5s 触发一次整视图重绘。
+            invalidateCaretDisplay()
         }
     }
 
@@ -108,6 +109,9 @@ public final class LineaTextView:
     private var lastAccessibilityVisibleLine = -1
 
     private var caretBlinkTimer: Timer?
+    /// 窗口 key 状态观察者。窗口失焦（含 App 切到后台）时暂停光标闪烁，
+    /// 避免后台持续重绘；重新成为 key window 后再恢复。
+    private var windowObservers: [NSObjectProtocol] = []
 
     private var isDraggingSelection = false
     private var dragAnchorOffset: Int?
@@ -171,6 +175,9 @@ public final class LineaTextView:
     deinit {
         if let clipObservation {
             NotificationCenter.default.removeObserver(clipObservation)
+        }
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
         }
         caretBlinkTimer?.invalidate()
         dragScrollTimer?.invalidate()
@@ -455,6 +462,12 @@ public final class LineaTextView:
         updateDocumentFrame()
     }
 
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // 窗口变化时重新绑定 key 状态观察者；离开窗口时停止闪烁。
+        refreshWindowObservers()
+    }
+
     public override func layout() {
         super.layout()
         syncViewportWidth()
@@ -468,7 +481,10 @@ public final class LineaTextView:
 
     public override func becomeFirstResponder() -> Bool {
         isCaretVisible = true
-        scheduleCaretTimer()
+        // 非 key 窗口不启动闪烁；窗口变为 key 时由观察者恢复。
+        if window?.isKeyWindow == true {
+            scheduleCaretTimer()
+        }
         return true
     }
 
@@ -2090,7 +2106,10 @@ public final class LineaTextView:
 
     private func resetCaretBlink() {
         isCaretVisible = true
-        guard window?.firstResponder === self else { return }
+        // 后台窗口即使仍是 first responder 也不重新启动闪烁。
+        guard let window, window.isKeyWindow, window.firstResponder === self else {
+            return
+        }
         scheduleCaretTimer()
     }
 
@@ -2099,6 +2118,8 @@ public final class LineaTextView:
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.isCaretVisible.toggle()
         }
+        // 允许系统合并/延迟触发，降低空闲功耗；视觉上仍是 0.5s 节拍。
+        timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)
         caretBlinkTimer = timer
     }
@@ -2107,6 +2128,83 @@ public final class LineaTextView:
         caretBlinkTimer?.invalidate()
         caretBlinkTimer = nil
         isCaretVisible = false
+    }
+
+    /// 窗口 key 状态变化时暂停/恢复光标闪烁。
+    ///
+    /// 窗口失去 key（包括 App 切到后台）时 first responder 通常仍是本视图，
+    /// 仅靠 `resignFirstResponder` 无法停掉 Timer；必须在窗口层补一道观察。
+    private func refreshWindowObservers() {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+
+        guard let window else {
+            stopCaretBlinking()
+            return
+        }
+
+        let center = NotificationCenter.default
+        windowObservers.append(
+            center.addObserver(
+                forName: NSWindow.didResignKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                self?.stopCaretBlinking()
+            }
+        )
+        windowObservers.append(
+            center.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: window,
+                queue: .main
+            ) { [weak self] _ in
+                self?.resumeCaretBlinkingIfNeeded()
+            }
+        )
+
+        // 加入窗口时窗口可能已经是 key（不会再有 didBecomeKey 通知），
+        // 这里补一次恢复，覆盖「先成为 first responder、后挂到窗口」的路径。
+        resumeCaretBlinkingIfNeeded()
+    }
+
+    private func resumeCaretBlinkingIfNeeded() {
+        guard let window, window.isKeyWindow, window.firstResponder === self else {
+            return
+        }
+        isCaretVisible = true
+        scheduleCaretTimer()
+    }
+
+    /// 光标闪烁只标脏光标矩形，避免整个视图重绘。
+    private func invalidateCaretDisplay() {
+        guard window != nil else { return }
+
+        // 组合期间光标位置由输入法决定，整视图重绘最简单也最不易留残影。
+        if engine.composition != nil {
+            needsDisplay = true
+            return
+        }
+
+        let visible = visibleRect
+        guard !visible.isEmpty else { return }
+        let visibleLines = layoutEngine.lines(in: visible)
+        var dirty: CGRect = .null
+        for selection in engine.selections {
+            let offset = selection.insertionOffset
+            // 与绘制逻辑一致：屏外光标不排版、不标脏。
+            guard visibleLines.contains(engine.lineNumber(at: offset)) else {
+                continue
+            }
+            let rect = layoutEngine.caretRect(for: offset)
+            guard rect.intersects(visible) else { continue }
+            dirty = dirty.isNull ? rect : dirty.union(rect)
+        }
+        guard !dirty.isNull else { return }
+        // 外扩 2pt 覆盖抗锯齿边缘，避免光标周围留下残影。
+        setNeedsDisplay(dirty.insetBy(dx: -2, dy: -2))
     }
 
     private var pageStep: CGFloat {

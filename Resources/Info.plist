@@ -10,7 +10,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Plain Text</string>
+			<string>Text Document</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleTypeExtensions</key>
@@ -20,12 +20,110 @@
 				<string>log</string>
 				<string>md</string>
 				<string>markdown</string>
+				<string>rst</string>
+				<string>adoc</string>
+				<string>asciidoc</string>
+				<string>json</string>
+				<string>jsonc</string>
+				<string>xml</string>
+				<string>yaml</string>
+				<string>yml</string>
+				<string>toml</string>
+				<string>ini</string>
+				<string>cfg</string>
+				<string>conf</string>
+				<string>properties</string>
+				<string>env</string>
+				<string>sh</string>
+				<string>bash</string>
+				<string>zsh</string>
+				<string>fish</string>
+				<string>py</string>
+				<string>rb</string>
+				<string>php</string>
+				<string>pl</string>
+				<string>lua</string>
+				<string>tcl</string>
+				<string>ps1</string>
+				<string>bat</string>
+				<string>cmd</string>
+				<string>js</string>
+				<string>mjs</string>
+				<string>cjs</string>
+				<string>jsx</string>
+				<string>ts</string>
+				<string>tsx</string>
+				<string>css</string>
+				<string>scss</string>
+				<string>sass</string>
+				<string>less</string>
+				<string>html</string>
+				<string>htm</string>
+				<string>vue</string>
+				<string>svelte</string>
+				<string>c</string>
+				<string>h</string>
+				<string>cc</string>
+				<string>cpp</string>
+				<string>cxx</string>
+				<string>hpp</string>
+				<string>hxx</string>
+				<string>m</string>
+				<string>mm</string>
+				<string>cs</string>
+				<string>java</string>
+				<string>kt</string>
+				<string>kts</string>
+				<string>go</string>
+				<string>rs</string>
+				<string>swift</string>
+				<string>scala</string>
+				<string>clj</string>
+				<string>ex</string>
+				<string>exs</string>
+				<string>erl</string>
+				<string>hrl</string>
+				<string>hs</string>
+				<string>lhs</string>
+				<string>ml</string>
+				<string>mli</string>
+				<string>fs</string>
+				<string>fsx</string>
+				<string>dart</string>
+				<string>sql</string>
+				<string>graphql</string>
+				<string>gql</string>
+				<string>proto</string>
+				<string>thrift</string>
+				<string>avsc</string>
+				<string>cmake</string>
+				<string>mk</string>
+				<string>gradle</string>
+				<string>bazel</string>
+				<string>bzl</string>
+				<string>csv</string>
+				<string>tsv</string>
+				<string>diff</string>
+				<string>patch</string>
+				<string>srt</string>
+				<string>vtt</string>
 			</array>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.plain-text</string>
+				<string>public.text</string>
+				<string>public.source-code</string>
+				<string>public.script</string>
+				<string>public.json</string>
+				<string>public.xml</string>
+				<string>public.yaml</string>
+				<string>public.css</string>
+				<string>public.html</string>
+				<string>public.log</string>
+				<string>public.comma-separated-values-text</string>
+				<string>public.tab-separated-values-text</string>
 				<string>net.daringfireball.markdown</string>
 			</array>
 		</dict>
