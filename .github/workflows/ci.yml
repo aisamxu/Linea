@@ -1,8 +1,12 @@
 name: CI
 
+# 推送 v* tag 触发正式发布构建：Developer ID 签名、Apple 公证、app 与 DMG 双
+# staple，最后生成 DMG 与 SHA-256。tag 构建缺少签名/公证凭据时直接失败。
+# workflow_dispatch 用于手动预演，无证书时可回退 ad-hoc。
+
 on:
   # 只在推送 v* 版本标签时构建，避免日常分支和 PR 反复占用 macOS runner；
-  # workflow_dispatch 用于手动构建候选包，此时没有 tag，跳过版本一致性断言。
+  # workflow_dispatch 用于手动预演，此时没有 tag，跳过版本一致性断言。
   push:
     tags:
       - 'v*'
@@ -22,11 +26,49 @@ jobs:
     # macos-26 仍是 public preview，容量/排队不稳定。
     # 镜像默认 Xcode 为 16.4，下面会显式选择已安装的 Xcode 26.x。
     runs-on: macos-15
-    timeout-minutes: 45
+    # 两次 notarytool --wait 各留 20 分钟，再加上构建与测试，45 分钟偏紧。
+    timeout-minutes: 60
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+
+      - name: Validate release credentials
+        shell: bash
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_PRIVATE_KEY: ${{ secrets.NOTARY_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          need() {
+            local name="$1"
+            [[ -n "${!name:-}" ]] || { echo "::error::$name is missing"; exit 1; }
+          }
+
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            # 正式发布绝不能静默降级为未签名或未公证的产物。
+            need CERTIFICATE_P12_BASE64
+            need CERTIFICATE_PASSWORD
+            need KEYCHAIN_PASSWORD
+            need NOTARY_KEY_ID
+            need NOTARY_ISSUER_ID
+            need NOTARY_PRIVATE_KEY
+            echo "Release credentials: OK"
+          elif [[ -n "${CERTIFICATE_P12_BASE64:-}" ]]; then
+            # 手动预演也不接受“只签名不公证”的半配置。
+            need CERTIFICATE_PASSWORD
+            need KEYCHAIN_PASSWORD
+            need NOTARY_KEY_ID
+            need NOTARY_ISSUER_ID
+            need NOTARY_PRIVATE_KEY
+            echo "Signing + notarization credentials: OK"
+          else
+            echo "::warning::No signing certificate configured; this dispatch build will be ad-hoc signed."
+          fi
 
       - name: Select Xcode 26
         shell: bash
@@ -61,10 +103,52 @@ jobs:
           set -euo pipefail
           xcodegen generate
 
+      - name: Import Developer ID certificate
+        id: signing
+        shell: bash
+        env:
+          CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # 未配置证书时回退 ad-hoc，方便手动预演。
+          if [[ -z "${CERTIFICATE_P12_BASE64:-}" ]]; then
+            echo "No signing certificate configured; building ad-hoc."
+            echo "identity=-" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CERT_PATH="$RUNNER_TEMP/signing.p12"
+          printf '%s' "$CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          # -A 让 codesign 能读取私钥；证书只导入本次 runner 的临时钥匙串。
+          security import "$CERT_PATH" -P "$CERTIFICATE_PASSWORD" \
+            -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          # 临时钥匙串排在最前，同时保留 runner 原有的钥匙串。
+          EXISTING_KEYCHAINS=($(security list-keychains -d user | sed -e 's/^[[:space:]]*//' -e 's/"//g'))
+          security list-keychains -d user -s "$KEYCHAIN" "${EXISTING_KEYCHAINS[@]}"
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" \
+            | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)"
+          [[ -n "$IDENTITY" ]] || { echo "::error::Developer ID identity not found"; exit 1; }
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "Signing as: $IDENTITY"
+
       - name: Run tests
         shell: bash
         run: |
           set -euo pipefail
+          # project.yml 为发布构建开启了 hardened runtime；测试宿主需要加载
+          # XCTest bundle，这里显式关闭，避免 hardened runtime 拦截测试注入。
           xcodebuild test \
             -project Linea.xcodeproj \
             -scheme Linea \
@@ -73,6 +157,7 @@ jobs:
             -clonedSourcePackagesDirPath "$PWD/build/SourcePackages" \
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults.xcresult \
+            ENABLE_HARDENED_RUNTIME=NO \
             CODE_SIGN_IDENTITY=- \
             CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM= \
@@ -92,26 +177,79 @@ jobs:
             ARCHS=arm64 \
             ONLY_ACTIVE_ARCH=NO \
             MACOSX_DEPLOYMENT_TARGET=14.0 \
-            ENABLE_HARDENED_RUNTIME=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
-      - name: Ad-hoc sign app bundle
+      - name: Sign app bundle
+        id: sign
         shell: bash
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
         run: |
           set -euo pipefail
           APP="build/Build/Products/Release/Linea.app"
+          xattr -cr "$APP" 2>/dev/null || true
 
-          # 免费发布方案：为完整 .app 做 ad-hoc 签名，修复未签名 bundle
-          # 从浏览器下载后被 Gatekeeper 误判为“已损坏”的问题。
-          codesign --force --deep --sign - --timestamp=none "$APP"
+          if [[ "$IDENTITY" == "-" ]]; then
+            # 无证书的手动预演构建：保持免费 ad-hoc 签名。
+            codesign --force --sign - "$APP"
+            MODE=adhoc
+          else
+            # Developer ID 签名必须开启 hardened runtime 并带安全时间戳，否则无法公证。
+            # app 内没有嵌套代码，不使用 --deep 签名。
+            codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+            MODE=notarized
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+
           codesign --verify --deep --strict --verbose=2 "$APP"
-
           SIGN_INFO="$(codesign -dv --verbose=4 "$APP" 2>&1)"
-          echo "$SIGN_INFO"
-          echo "$SIGN_INFO" | grep -qx 'Identifier=com.samxu.Linea'
-          echo "$SIGN_INFO" | grep -qx 'Signature=adhoc'
+          printf '%s\n' "$SIGN_INFO"
+
+          printf '%s\n' "$SIGN_INFO" | grep -qx 'Identifier=com.samxu.Linea'
+          if [[ "$MODE" == "notarized" ]]; then
+            printf '%s\n' "$SIGN_INFO" | grep -F 'Authority=Developer ID Application'
+            printf '%s\n' "$SIGN_INFO" | grep -F 'TeamIdentifier=Z8C5CP48C4'
+            printf '%s\n' "$SIGN_INFO" | grep -E '^flags=0x[0-9a-f]+\([^)]*runtime' >/dev/null
+            printf '%s\n' "$SIGN_INFO" | grep -F 'Timestamp='
+          else
+            printf '%s\n' "$SIGN_INFO" | grep -qx 'Signature=adhoc'
+          fi
+
+      - name: Notarize app
+        if: steps.sign.outputs.mode == 'notarized'
+        shell: bash
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_PRIVATE_KEY: ${{ secrets.NOTARY_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release/Linea.app"
+          [[ -n "$NOTARY_KEY_ID" && -n "$NOTARY_ISSUER_ID" && -n "$NOTARY_PRIVATE_KEY" ]] || {
+            echo "::error::NOTARY_KEY_ID / NOTARY_ISSUER_ID / NOTARY_PRIVATE_KEY are missing"
+            exit 1
+          }
+
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          (umask 077; printf '%s\n' "$NOTARY_PRIVATE_KEY" | tr -d '\r' > "$KEY_PATH")
+
+          # 先公证 app 本体，stapler 装订后票据会随 app 一起进入 DMG。
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/Linea.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/Linea.zip" \
+            --key "$KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --timeout 20m
+
+          # 公证刚通过时票据偶有延迟，staple 做有限重试。
+          STAPLED=0
+          for _ in $(seq 1 12); do
+            if xcrun stapler staple "$APP"; then STAPLED=1; break; fi
+            sleep 10
+          done
+          [[ "$STAPLED" == "1" ]] || { echo "::error::Failed to staple app"; exit 1; }
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=4 "$APP"
 
       - name: Validate app bundle
         shell: bash
@@ -161,11 +299,12 @@ jobs:
           echo "Architecture: $ARCHS"
           echo "Signature:"
           codesign -dv --verbose=4 "$APP" 2>&1
-          echo "Gatekeeper assessment (informational; ad-hoc is not notarized):"
-          spctl --assess --type execute --verbose=4 "$APP" 2>&1 || true
 
       - name: Package DMG
         shell: bash
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          MODE: ${{ steps.sign.outputs.mode }}
         run: |
           set -euo pipefail
           APP="build/Build/Products/Release/Linea.app"
@@ -206,29 +345,75 @@ jobs:
           test -s "$MOUNT/Linea.app/Contents/Resources/Assets.car"
           test -d "$MOUNT/Linea.app/Contents/_CodeSignature"
           codesign --verify --deep --strict --verbose=2 "$MOUNT/Linea.app"
+          if [[ "$MODE" == "notarized" ]]; then
+            # 票据必须随 app 一起进入 DMG，否则用户拖出来仍会触发 Gatekeeper。
+            xcrun stapler validate "$MOUNT/Linea.app"
+          fi
           test "$(lipo -archs "$MOUNT/Linea.app/Contents/MacOS/Linea")" = "arm64"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNT/Linea.app/Contents/Info.plist")" = "$VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$MOUNT/Linea.app/Contents/Info.plist")" = "$BUILD"
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$MOUNT/Linea.app/Contents/Info.plist")" = "14.0"
-          # ad-hoc 签名未公证，spctl 预期拒绝，仅记录便于排查。
-          spctl --assess --type execute --verbose=4 "$MOUNT/Linea.app" 2>&1 || true
+          if [[ "$MODE" == "notarized" ]]; then
+            spctl --assess --type execute --verbose=4 "$MOUNT/Linea.app"
+          fi
 
           hdiutil detach "$MOUNT"
           rm -rf "$MOUNT_ROOT"
+
+          if [[ "$MODE" == "notarized" ]]; then
+            # DMG 必须先签名再提交公证；磁盘映像本身不加 hardened runtime。
+            codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+            codesign --verify --verbose=2 "$DMG"
+          fi
+
+      - name: Notarize DMG
+        if: steps.sign.outputs.mode == 'notarized'
+        shell: bash
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_PRIVATE_KEY: ${{ secrets.NOTARY_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          APP="build/Build/Products/Release/Linea.app"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          DMG="Linea-${VERSION}-macos-arm64.dmg"
+
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          (umask 077; printf '%s\n' "$NOTARY_PRIVATE_KEY" | tr -d '\r' > "$KEY_PATH")
+
+          xcrun notarytool submit "$DMG" \
+            --key "$KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --timeout 20m
+
+          STAPLED=0
+          for _ in $(seq 1 12); do
+            if xcrun stapler staple "$DMG"; then STAPLED=1; break; fi
+            sleep 10
+          done
+          [[ "$STAPLED" == "1" ]] || { echo "::error::Failed to staple DMG"; exit 1; }
+          xcrun stapler validate "$DMG"
+          spctl -a -t open --context context:primary-signature -v "$DMG"
+
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 校验和必须在所有签名、公证与装订完成之后生成。
+          DMG="$(ls Linea-*-macos-arm64.dmg)"
           shasum -a 256 "$DMG" > "$DMG.sha256"
           shasum -a 256 -c "$DMG.sha256"
-
           ls -lh "$DMG" "$DMG.sha256"
 
       - name: Upload app DMG
         uses: actions/upload-artifact@v7
         with:
-          name: Linea-macos-arm64-adhoc-signed-dmg
+          name: Linea-macos-arm64-${{ steps.sign.outputs.mode }}-dmg
           path: |
             Linea-*.dmg
             Linea-*.dmg.sha256
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
       - name: Upload test results
         if: always()
@@ -238,3 +423,9 @@ jobs:
           path: TestResults.xcresult
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Clean up signing keychain
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
