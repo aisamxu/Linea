@@ -7,7 +7,7 @@ Linea 是一个轻量、原生、多光标的 macOS 纯文本编辑器。窗口�
 - 只支持 Apple 芯片（arm64），最低 macOS 14。
 - 只处理 UTF-8 纯文本，不换行、横向滚动，跟随系统浅色/深色外观。
 - 正常退出时保存会话；下次启动恢复窗口、标签、光标和滚动位置。
-- 由 GitHub Actions 构建并做免费 ad-hoc 签名，未使用 Developer ID 公证，以 DMG 分发。
+- 由 GitHub Actions 构建，使用 Developer ID 签名并经 Apple 公证，以 DMG 分发。
 
 ## 功能
 
@@ -109,37 +109,40 @@ swift test --package-path Packages/LineaCore
 swift test --package-path Packages/LineaTextUI
 ```
 
-仓库不提交生成的 `Linea.xcodeproj`。CI 在 `macos-15`（arm64）上动态选择最新的 Xcode 26，PR 阶段先运行测试；推送 `v*` 版本 tag 时再生成工程、运行 XCTest、构建 Release arm64 `.app`、为完整 `.app` 做 ad-hoc 签名并验证签名、校验架构/版本与最低系统版本，然后生成包含 `/Applications` 符号链接的 DMG、挂载复验并输出 `.sha256`。
+仓库不提交生成的 `Linea.xcodeproj`。CI 在 `macos-15`（arm64）上动态选择最新的 Xcode 26，PR 阶段先运行测试；推送 `v*` 版本 tag 时再生成工程、运行 XCTest、构建 Release arm64 `.app`、使用 Developer ID 签名并开启 hardened runtime，随后公证 `.app` 并 staple；再生成包含 `/Applications` 符号链接的 DMG，对 DMG 签名、公证、staple，最后挂载复验并输出 `.sha256`。tag 构建缺少签名或公证凭据时会直接失败。
 
 ## 版本与标签
 
-当前正式版本为 **1.3.2**，版本号遵循语义化版本。`main` 已启用保护分支，禁止直接 push、强制 push 和删除分支，变更必须通过 PR 合并；PR 会运行 LineaCore/LineaTextUI 与 App 测试，推送 `v*` tag 时额外构建 Release、做 ad-hoc 签名并生成 DMG。发布时在通过 CI 的 `main` 提交上创建 annotated tag `vMAJOR.MINOR.PATCH`（本次为 `v1.3.2`）并推送；随后使用该 tag 创建 GitHub Release，并附加 CI 构建的 DMG 与 SHA-256 文件。
+当前正式版本为 **1.3.3**，版本号遵循语义化版本。`main` 已启用保护分支，禁止直接 push、强制 push 和删除分支，变更必须通过 PR 合并；PR 会运行 LineaCore/LineaTextUI 与 App 测试，推送 `v*` tag 时额外构建 Release、使用 Developer ID 签名并公证、生成 DMG。发布时在通过 CI 的 `main` 提交上创建 annotated tag `vMAJOR.MINOR.PATCH`（本次为 `v1.3.3`）并推送；随后使用该 tag 创建 GitHub Release，并附加 CI 构建的 DMG 与 SHA-256 文件。
 
 ## 下载 App
 
-正式版本发布在 GitHub Releases 页面，附件是由 CI 构建并 ad-hoc 签名的 `Linea-1.3.2-macos-arm64.dmg` 和对应的 `Linea-1.3.2-macos-arm64.dmg.sha256`；也可以在 Actions 页面下载最近一次 CI artifact。
+正式版本发布在 GitHub Releases 页面，附件是由 CI 构建、Developer ID 签名并经 Apple 公证的 `Linea-1.3.3-macos-arm64.dmg` 和对应的 `Linea-1.3.3-macos-arm64.dmg.sha256`；也可以在 Actions 页面下载最近一次 CI artifact。
 
 下载后建议先校验 SHA-256：
 
 ```bash
-shasum -a 256 -c Linea-1.3.2-macos-arm64.dmg.sha256
+shasum -a 256 -c Linea-1.3.3-macos-arm64.dmg.sha256
 ```
 
 安装步骤：
 
 1. 双击 DMG，把 `Linea.app` 拖入 `/Applications`，然后推出磁盘映像。
-2. macOS 14：首次打开如提示“无法验证开发者”，右键 App 选择“打开”。
-3. macOS 15 及以上：先尝试打开；如被拦截，前往“系统设置 > 隐私与安全性”，在安全性区域选择“仍要打开”。新版系统不再保证右键“打开”能绕过。
-4. 如仍被隔离，在终端执行 `xattr -dr com.apple.quarantine /Applications/Linea.app` 后重新打开。
-
-`Linea.app` 使用免费 ad-hoc 签名，可以避免未签名 bundle 被误判为“已损坏”，但没有 Developer ID 签名和 Apple 公证，因此首次打开仍会被 Gatekeeper 拦截。不要对来源不明的应用绕过 Gatekeeper。
+2. 直接打开 `Linea.app`。DMG 与其中的 App 均已签名、公证并 staple，首次启动无需右键或修改系统设置。
+3. 如系统仍提示无法验证，请先确认 DMG 的 SHA-256 与 Release 附件一致，不要对来源不明的应用绕过 Gatekeeper。
 
 ### 签名与 Gatekeeper
 
-- 自签名证书不能解决升级确认问题：它能通过 `codesign --verify`，但 `spctl` 仍会拒绝，也不能提交 Apple 公证；浏览器下载的每个新版本都会重新带上 `com.apple.quarantine`。
-- Gatekeeper 对隔离 App 只接受 Developer ID 签名 + Apple 公证。完全无提示的首次安装和后续升级需要付费 Apple Developer Program（$99/年）。
-- 免费替代方案：通过终端 `curl`/`gh release download` 下载（通常不会附加 quarantine）、使用 Sparkle 自动更新，或每次手动执行 `xattr`。Linea 当前没有内置自动更新。
-- 不要通过全局关闭 Gatekeeper 来规避提示。
+- 发布产物使用 Developer ID Application 证书签名，开启 hardened runtime 并带安全时间戳；`.app` 与 DMG 都提交 Apple 公证并 staple 票据，离线首次启动也可通过 Gatekeeper 校验。
+- 可用以下命令复核下载的产物：
+
+```bash
+codesign --verify --deep --strict --verbose=2 /Applications/Linea.app
+xcrun stapler validate /Applications/Linea.app
+spctl --assess --type execute --verbose=4 /Applications/Linea.app
+```
+
+- 如产物校验失败，请从 GitHub Releases 重新下载；不要通过全局关闭 Gatekeeper 来规避提示。
 
 ## 已知限制
 
@@ -149,7 +152,7 @@ shasum -a 256 -c Linea-1.3.2-macos-arm64.dmg.sha256
 - 行号 gutter、视口布局与绘制由自建引擎完成；字号可变但同一字号下行高固定，无自动换行。10 万行加载、多光标与长行行为已纳入自动化测试，发布前另行做人工性能验收。
 - 多光标组合输入只在主选区显示 marked text，其余光标在提交时随文本平移；与 1.0.2 行为一致。
 - 崩溃、系统强制结束进程或断电不属于会话恢复保证范围。
-- 仅使用免费 ad-hoc 签名，未使用 Developer ID 签名和 Apple 公证；首次打开仍需确认，不支持自动更新；不使用自签名证书（无法绕过 Gatekeeper）。
+- 使用 Developer ID 签名并经 Apple 公证；首次打开无需右键或修改系统设置。当前不支持自动更新。签名证书有效期至 2027-02-01，续期后需要重新更新 CI secrets 并发布新版本。
 
 ## 验收清单
 
@@ -167,9 +170,10 @@ shasum -a 256 -c Linea-1.3.2-macos-arm64.dmg.sha256
 - [ ] ⌘+ / ⌘- / ⌘0 可缩放字号，重启后仍保持；缩放不改变选区与文档内容。
 - [ ] 单光标与多光标下的中文输入法组合输入可用，或已记录限制。
 - [ ] 约 10 MB / 10 万行文本可打开、滚动、编辑、退出保存和恢复；记录行号与滚动响应。
-- [ ] DMG 可挂载，根目录包含 `Linea.app` 和指向 `/Applications` 的符号链接；`.app` 为 arm64、版本 1.3.2/build 12、最低系统版本 14.0，ad-hoc 签名校验通过，图标在 Dock/Finder 中正确显示。
+- [ ] DMG 可挂载，根目录包含 `Linea.app` 和指向 `/Applications` 的符号链接；`.app` 为 arm64、版本 1.3.3/build 13、最低系统版本 14.0，Developer ID 签名与 hardened runtime 校验通过，图标在 Dock/Finder 中正确显示。
+- [ ] `.app` 与 DMG 的 `xcrun stapler validate` 均通过，`spctl` 评估为 accepted。
 - [ ] `.sha256` 校验通过。
-- [ ] 从浏览器下载后首次打开不再显示“已损坏”，macOS 14 可通过右键“打开”，macOS 15+ 可通过“系统设置 > 隐私与安全性 > 仍要打开”。
+- [ ] 从浏览器下载（带 `com.apple.quarantine`）后首次打开正常，无需右键“打开”或修改系统设置。
 - [ ] 重启后 `consumed.json` 和旧的 session 目录被清理。
 
 ## 许可证
