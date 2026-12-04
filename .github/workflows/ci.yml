@@ -211,7 +211,7 @@ jobs:
           if [[ "$MODE" == "notarized" ]]; then
             printf '%s\n' "$SIGN_INFO" | grep -F 'Authority=Developer ID Application'
             printf '%s\n' "$SIGN_INFO" | grep -F 'TeamIdentifier=Z8C5CP48C4'
-            printf '%s\n' "$SIGN_INFO" | grep -E '^flags=0x[0-9a-f]+\([^)]*runtime' >/dev/null
+            printf '%s\n' "$SIGN_INFO" | grep -E 'flags=0x[0-9a-f]+\([^)]*runtime' >/dev/null
             printf '%s\n' "$SIGN_INFO" | grep -F 'Timestamp='
           else
             printf '%s\n' "$SIGN_INFO" | grep -qx 'Signature=adhoc'
